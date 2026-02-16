@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=45", "wheel", "setuptools_scm[toml]>=6.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "task-queue-system"
+version = "1.0.0"
+description = "Distributed task queue and job scheduler microservice"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "Contributors", email = "dev@example.com"}
+]
+keywords = ["task queue", "job scheduler", "celery", "async", "distributed"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Repository = "https://github.com/yourusername/task-queue-system"
+Issues = "https://github.com/yourusername/task-queue-system/issues"
+Documentation = "https://github.com/yourusername/task-queue-system/wiki"
