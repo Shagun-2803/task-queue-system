@@ -1,8 +1,11 @@
 """Celery configuration and task definitions."""
 import logging
+import random
 
 from celery import Celery
 from app.core.config import settings
+from app.retry.backoff import full_jitter_delay
+from app.retry.policies import DEFAULT_TASK_TYPE, UnknownTaskType, get_policy
 
 # Initialize Celery app
 celery_app = Celery(
@@ -21,6 +24,9 @@ celery_app.conf.update(
 )
 
 logger = logging.getLogger(__name__)
+
+# Random source for retry jitter, a module attribute so tests can fix it.
+_random = random.random
 
 
 # max_retries=None: Celery does not limit retries itself; each task's own
@@ -51,9 +57,20 @@ def process_task(self, task_id: int, payload: dict):
         logger.warning("Task %s no longer exists; skipping", task_id)
         return None
     except TaskWillRetry as retry:
-        # Delay before the next attempt: 1, 2, 4, ... seconds (unchanged from
-        # the original project; replaced by a proper backoff policy later).
-        countdown = 2 ** (retry.retry_count - 1)
+        # Exponential backoff with full jitter, from the task type's policy.
+        try:
+            policy = get_policy(retry.task_type)
+        except UnknownTaskType:
+            # The API validates task_type, so this only happens if a policy
+            # was removed while tasks of that type still existed. Failing here
+            # would leave the task stuck in PENDING; use the default instead.
+            logger.warning("No retry policy for type %r; using default", retry.task_type)
+            policy = get_policy(DEFAULT_TASK_TYPE)
+        countdown = full_jitter_delay(retry.retry_count, policy, rand=_random)
+        logger.info(
+            "Task %s failed; retry %s in %.2fs (%s policy)",
+            task_id, retry.retry_count, countdown, retry.task_type,
+        )
         raise self.retry(exc=retry.__cause__, countdown=countdown)
     # Any other exception is a final failure (already recorded as FAILED):
     # it propagates and Celery marks the Celery task as failed.

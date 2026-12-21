@@ -20,9 +20,10 @@ class TaskWillRetry(Exception):
     failure). The original error is available as ``__cause__``.
     """
 
-    def __init__(self, task_id: int, retry_count: int):
+    def __init__(self, task_id: int, retry_count: int, task_type: str):
         super().__init__(f"Task {task_id} will be retried (retry {retry_count})")
         self.retry_count = retry_count
+        self.task_type = task_type
 
 
 class TaskStateConflict(Exception):
@@ -142,7 +143,7 @@ class TaskService:
         except Exception as e:
             if self.record_failure(task_id, f"Task execution failed: {e}"):
                 task = self.get_task(task_id)
-                raise TaskWillRetry(task_id, task.retry_count) from e
+                raise TaskWillRetry(task_id, task.retry_count, task.task_type) from e
             raise
 
         # If the user cancelled while _run was working, this matches no row
