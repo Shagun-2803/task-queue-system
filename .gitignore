@@ -25,6 +25,7 @@ ENV/
 
 # Coverage
 .coverage
+coverage.xml
 htmlcov/
 .pytest_cache/
 

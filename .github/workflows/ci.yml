@@ -1,0 +1,94 @@
+# Two jobs:
+# - tests:      the pytest suite (SQLite, Celery in eager mode) with branch
+#               coverage, plus the check that API.md matches the API.
+# - end-to-end: what the suite cannot cover - migrations on a real
+#               PostgreSQL, and the API, dispatcher and a Celery worker as
+#               separate processes talking through a real Redis.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests and coverage (SQLite, eager Celery)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Run tests with branch coverage
+        run: python -m pytest -q --cov=app --cov-report=term-missing --cov-report=xml --cov-fail-under=95
+      - name: Coverage table in the job summary
+        if: always()
+        run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage.xml
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage.xml
+      - name: API.md documents exactly the served endpoints
+        run: python scripts/check_api_docs.py
+
+  end-to-end:
+    name: PostgreSQL migrations, Redis, real worker (smoke test)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: taskqueue
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      # CI-only throwaway credentials of the service container above.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/taskqueue
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_BROKER_URL: redis://localhost:6379/0
+      CELERY_RESULT_BACKEND: redis://localhost:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "false"
+      DISPATCH_INTERVAL: "0.2"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Migrations on PostgreSQL (up, down, up) and models match them
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
+          alembic check
+      - name: Start a Celery worker, the dispatcher and the API
+        run: |
+          celery -A app.workers.celery_app worker --loglevel=info --concurrency=2 > worker.log 2>&1 &
+          python -m app.scheduling.run_dispatcher > dispatcher.log 2>&1 &
+          uvicorn app.main:app --host 127.0.0.1 --port 8000 > api.log 2>&1 &
+      - name: Smoke test
+        run: python scripts/smoke_test.py http://127.0.0.1:8000 --expect-redis
+      - name: Logs
+        if: always()
+        run: |
+          for f in api.log dispatcher.log worker.log; do echo "=== $f"; tail -n 60 "$f"; done

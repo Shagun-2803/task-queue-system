@@ -69,3 +69,38 @@ def test_compose_runs_exactly_one_dispatcher():
     assert "@postgres:5432" in dispatcher["environment"]["DATABASE_URL"]
     assert "redis:6379" in dispatcher["environment"]["CELERY_BROKER_URL"]
     assert "redis:6379" in dispatcher["environment"]["CELERY_RESULT_BACKEND"]
+
+
+# --- GitHub Actions ---------------------------------------------------------------
+
+def _ci() -> dict:
+    return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+
+
+def _run_lines(job: dict) -> str:
+    return "\n".join(step.get("run", "") for step in job["steps"])
+
+
+def test_ci_runs_tests_with_coverage_and_the_api_docs_check_on_python_312():
+    job = _ci()["jobs"]["tests"]
+    setup = next(s for s in job["steps"] if s.get("uses", "").startswith("actions/setup-python"))
+    assert str(setup["with"]["python-version"]) == "3.12"
+    commands = _run_lines(job)
+    assert "pytest" in commands and "--cov=app" in commands
+    assert re.search(r"--cov-fail-under=\d+", commands)
+    assert "scripts/check_api_docs.py" in commands
+
+
+def test_ci_runs_migrations_and_a_smoke_test_against_real_services():
+    job = _ci()["jobs"]["end-to-end"]
+    assert set(job["services"]) == {"postgres", "redis"}
+    assert job["env"]["CELERY_TASK_ALWAYS_EAGER"] == "false"
+    commands = _run_lines(job)
+    for expected in ["alembic upgrade head", "alembic downgrade base", "alembic check",
+                     "celery -A app.workers.celery_app worker", "app.scheduling.run_dispatcher",
+                     "scripts/smoke_test.py", "--expect-redis"]:
+        assert expected in commands, expected
+
+
+def test_ci_needs_only_read_access():
+    assert _ci()["permissions"] == {"contents": "read"}
