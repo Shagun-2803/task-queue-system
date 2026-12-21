@@ -1,5 +1,5 @@
 """Database configuration and session management."""
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 
@@ -21,6 +21,16 @@ engine = create_engine(
     pool_pre_ping=True,
     connect_args=_connect_args,
 )
+
+if settings.database_url.startswith("sqlite"):
+    # SQLite ignores FOREIGN KEY constraints (including ON DELETE CASCADE)
+    # unless this is switched on for every new connection.
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
 
 # Create session factory
 SessionLocal = sessionmaker(

@@ -2,7 +2,18 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import Column, DateTime, Enum as SQLEnum, Integer, String, Text, JSON
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    Enum as SQLEnum,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    Text,
+)
+from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
 from app.core.database import Base
@@ -25,6 +36,23 @@ class TaskPriority(str, Enum):
     NORMAL = "normal"
     HIGH = "high"
     CRITICAL = "critical"
+
+
+# Edge table of the dependency graph: row (task_id, depends_on_id) means
+# "task_id may only run after depends_on_id has completed".
+# ON DELETE CASCADE: deleting either task removes the edge.
+task_dependencies = Table(
+    "task_dependencies",
+    Base.metadata,
+    Column("task_id", Integer, ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True),
+    Column(
+        "depends_on_id",
+        Integer,
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,  # "who depends on X?" is looked up when X fails or finishes
+    ),
+)
 
 
 class Task(Base):
@@ -72,5 +100,19 @@ class Task(Base):
     # Task execution
     celery_task_id = Column(String(255), nullable=True, unique=True)
     
+    # Tasks this task waits for, and tasks waiting for this one.
+    dependencies = relationship(
+        "Task",
+        secondary=task_dependencies,
+        primaryjoin=lambda: Task.id == task_dependencies.c.task_id,
+        secondaryjoin=lambda: Task.id == task_dependencies.c.depends_on_id,
+        backref="dependents",
+    )
+
+    @property
+    def depends_on(self) -> list[int]:
+        """Ids of the tasks this one depends on (for API responses)."""
+        return sorted(t.id for t in self.dependencies)
+
     def __repr__(self) -> str:
         return f"<Task(id={self.id}, name={self.name}, status={self.status})>"
