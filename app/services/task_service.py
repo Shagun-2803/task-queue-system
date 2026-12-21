@@ -54,7 +54,9 @@ class TaskService:
             query = query.filter(Task.status == status)
         
         total = query.count()
-        tasks = query.offset(skip).limit(limit).all()
+        # Without ORDER BY, SQL does not guarantee any row order, so OFFSET/LIMIT
+        # pages could overlap or skip rows. id order = creation order.
+        tasks = query.order_by(Task.id).offset(skip).limit(limit).all()
         
         return total, tasks
 

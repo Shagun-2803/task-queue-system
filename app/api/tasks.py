@@ -44,7 +44,9 @@ def get_task(task_id: int, db: Session = Depends(get_db)) -> TaskResponse:
 def list_tasks(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=1000),
-    status: Optional[str] = None,
+    # Typed as the enum so FastAPI rejects unknown values with 422 instead of
+    # silently returning an empty list.
+    status: Optional[TaskStatus] = None,
     db: Session = Depends(get_db),
 ) -> TaskListResponse:
     """List all tasks with optional filtering."""
