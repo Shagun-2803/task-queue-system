@@ -17,10 +17,14 @@ class CronSyntaxError(ValueError):
         self.expression = expression
         self.position = position
         self.length = max(1, length)
-        # Show tabs/newlines as one character each so the caret lines up.
-        shown = "".join(c if c.isprintable() else " " for c in expression)
+        expression_line, caret_line = self.pointer.split("\n")
         super().__init__(
-            f"{message} at position {position}\n"
-            f"  {shown}\n"
-            f"  {' ' * position}{'^' * self.length}"
+            f"{message} at position {position}\n  {expression_line}\n  {caret_line}"
         )
+
+    @property
+    def pointer(self) -> str:
+        """The expression and, below it, carets under the problem."""
+        # Show tabs/newlines as one character each so the caret lines up.
+        shown = "".join(c if c.isprintable() else " " for c in self.expression)
+        return f"{shown}\n{' ' * self.position}{'^' * self.length}"
