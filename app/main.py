@@ -5,17 +5,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import tasks, health
 from app.core.config import settings
-from app.core.database import Base, engine
 
 # Configure logging
 logging.basicConfig(level=settings.log_level)
 logger = logging.getLogger(__name__)
-
-# Create database tables
-def create_tables():
-    """Create all database tables."""
-    Base.metadata.create_all(bind=engine)
-
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -37,8 +30,8 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup_event():
     """Initialize application on startup."""
+    # The schema is managed by Alembic: run `alembic upgrade head` before starting.
     logger.info("Starting up Task Queue System")
-    create_tables()
     logger.info(f"Database: {settings.database_url}")
     logger.info(f"Redis: {settings.redis_url}")
 
