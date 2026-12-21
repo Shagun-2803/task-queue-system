@@ -40,6 +40,14 @@ changed or added in this fork.
   pure, stdlib-only module (`app/retry/`) with property-style unit tests,
   plus a simulation (`scripts/backoff_demo.py`) showing the effect of
   jitter. See [docs/retry-backoff.md](docs/retry-backoff.md).
+- **Priority scheduling and rate limiting written from scratch:** a binary
+  heap, a priority queue with linear aging (so low-priority tasks can't
+  starve), and a token-bucket rate limiter per task type. All three are pure
+  modules with property tests. A dispatcher uses them to send tasks to
+  Celery only while worker slots are free, because before this `priority`
+  had no effect. A simulation (`scripts/starvation_demo.py`) shows
+  starvation without aging and none with it. See
+  [docs/priority-scheduling.md](docs/priority-scheduling.md).
 - **Documentation:** [docs/running-locally.md](docs/running-locally.md)
   (Windows, no Docker, and what eager mode does not show).
 
@@ -59,9 +67,9 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **REST API**: Complete API for task management and monitoring
 - **Health Checks**: Built-in health monitoring for database and Redis
 - **Retry Logic**: Automatic task retries with exponential backoff (up to each task's `max_retries`; exponential backoff with full jitter and a cap, per task type)
-- **Priority Levels**: Priority is stored and returned for each task (it does not affect scheduling yet)
+- **Priority Scheduling**: A dispatcher sends tasks to Celery in priority order, with aging (so low priority cannot starve) and a per-task-type token-bucket rate limit
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: 157 unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 230 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 
@@ -143,6 +151,10 @@ uvicorn app.main:app --reload
 
 # In another terminal, start Celery worker (add --pool=solo on Windows)
 celery -A app.workers.celery_app worker --loglevel=info
+
+# In a third terminal, start the dispatcher (sends pending tasks to Celery
+# by priority, within rate limits). Run exactly one.
+python -m app.scheduling.run_dispatcher
 ```
 
 No Redis, PostgreSQL or Docker? Set `DATABASE_URL=sqlite:///./taskqueue.db`

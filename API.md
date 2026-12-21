@@ -278,12 +278,20 @@ Access interactive API documentation at:
 ## Task Status Workflow
 
 ```
+pending ──(dispatcher)──→ sent to Celery (dispatched_at set)
+   │
 pending ──→ processing ──→ completed
    ▲                  ├──→ failed      (no retries left)
    └──── (retry) ─────┘                (retries left: retry_count + 1)
 
 pending / processing ──(cancel)──→ cancelled
 ```
+
+With a real broker, a new task stays `pending` with `dispatched_at: null`
+until the dispatcher sends it. That happens in priority order (aged by waiting
+time), while worker slots are free and the task type's rate limit allows.
+In eager mode it is sent immediately. See
+[docs/priority-scheduling.md](docs/priority-scheduling.md).
 
 Each task is retried at most `max_retries` times (0-10, default from its
 `task_type` policy), waiting a random delay in [0, ceiling) before retry n,

@@ -95,6 +95,16 @@ celery -A app.workers.celery_app worker --loglevel=info --pool=solo
 supported on Windows, so the worker runs tasks one at a time in its own
 process instead.
 
+and, in a third terminal, the dispatcher. Without it, new tasks stay
+`pending` (see [priority-scheduling.md](priority-scheduling.md)):
+
+```powershell
+python -m app.scheduling.run_dispatcher
+```
+
+With `--pool=solo` the worker runs one task at a time, so set
+`DISPATCH_MAX_IN_FLIGHT=1` for priority ordering to work best.
+
 Ways to get Redis on Windows:
 
 1. **WSL 2 (Ubuntu):** `sudo apt install redis-server`, then
