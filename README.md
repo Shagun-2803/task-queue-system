@@ -56,6 +56,13 @@ changed or added in this fork.
   cancelled, including when an unfinished task is deleted (otherwise the
   edge table's `ON DELETE CASCADE` would quietly free its children). See
   [docs/task-dependencies.md](docs/task-dependencies.md).
+- **Cron parser written from scratch:** a lexer, a recursive-descent
+  parser that builds a syntax tree, and next-run computation. It supports
+  lists, ranges, steps, month and day names, and macros, with Vixie cron's
+  day-of-month/day-of-week rule. Errors give the position, with a caret.
+  The next-run calculation is checked against a brute-force scan.
+  `GET /api/v1/cron/next` previews the runs. Recurring scheduled tasks are
+  not built yet. See [docs/cron.md](docs/cron.md).
 - **Documentation:** [docs/running-locally.md](docs/running-locally.md)
   (Windows, no Docker, and what eager mode does not show).
 
@@ -76,9 +83,10 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **Health Checks**: Built-in health monitoring for database and Redis
 - **Retry Logic**: Automatic task retries with exponential backoff (up to each task's `max_retries`; exponential backoff with full jitter and a cap, per task type)
 - **Task Dependencies**: Tasks can wait for other tasks (`depends_on`); workflows of dependent tasks are created in one request, with cycle detection
+- **Cron Expressions**: Validate a cron expression and preview its next run times (UTC)
 - **Priority Scheduling**: A dispatcher sends tasks to Celery in priority order, with aging (so low priority cannot starve) and a per-task-type token-bucket rate limit
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: 298 unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 418 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 

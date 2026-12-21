@@ -299,6 +299,44 @@ See [docs/task-dependencies.md](docs/task-dependencies.md).
 
 ---
 
+### Cron
+
+#### GET /api/v1/cron/next
+
+Check a cron expression and preview when it would run (UTC).
+
+**Query parameters:**
+- `expression` (required): 5 fields `minute hour day-of-month month
+  day-of-week`, or a macro (`@hourly`, `@daily`, `@weekly`, `@monthly`,
+  `@yearly`). Supports lists, ranges, steps, and names (`JAN`, `MON`).
+- `after` (optional, default now): ISO 8601 date-time. Without an offset it
+  is taken as UTC.
+- `count` (optional, 1-100, default 5)
+
+**Example:**
+```bash
+curl -G http://localhost:8000/api/v1/cron/next \
+  --data-urlencode "expression=0 0 13 * FRI" \
+  --data-urlencode "after=2026-11-01T00:00:00Z" -d count=3
+```
+```json
+{"expression": "0 0 13 * FRI",
+ "next_runs": ["2026-11-06T00:00:00Z", "2026-11-13T00:00:00Z", "2026-11-20T00:00:00Z"]}
+```
+(The 13th **or** any Friday: when both day fields are restricted, cron
+matches either.)
+
+**Error:** `422`, saying what is wrong and where:
+```json
+{"detail": {"message": "never matches: day-of-month 30 never occurs in FEB",
+            "expression": "* * 30 2 *", "position": 4, "length": 2,
+            "pointer": "* * 30 2 *\n    ^^"}}
+```
+
+See [docs/cron.md](docs/cron.md).
+
+---
+
 ## Status Codes
 
 | Code | Meaning |
