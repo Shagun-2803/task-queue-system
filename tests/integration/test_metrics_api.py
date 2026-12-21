@@ -101,3 +101,15 @@ def test_latencies_are_rounded_to_microseconds(client: TestClient, db_session):
 
     for value in (run_time["p50"], run_time["p95"], run_time["max"]):
         assert value == round(value, 6)
+
+
+def test_created_at_is_not_truncated_to_whole_seconds(client: TestClient, db_session):
+    """SQLite's CURRENT_TIMESTAMP has whole seconds only, which made every
+    queue_wait 0-1 s too long (seen on a fresh clone: 0.83 s for a task that
+    ran at once). created_at is now set in Python, with microseconds.
+    (False alarm only if the clock is exactly on a whole second: 1 in 10^6.)"""
+    task_id = client.post("/api/v1/tasks", json={"name": "t"}).json()["id"]
+
+    task = db_session.get(Task, task_id)
+    assert task.created_at.microsecond != 0
+    assert task.created_at <= task.started_at

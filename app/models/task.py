@@ -82,6 +82,11 @@ class Task(Base):
     # Timestamps
     created_at = Column(
         DateTime(timezone=True),
+        # Set in Python (UTC, with microseconds, like started_at and
+        # completed_at): SQLite's CURRENT_TIMESTAMP has whole seconds only,
+        # which skewed queue-wait metrics. The server default remains for
+        # rows inserted outside the app.
+        default=datetime.utcnow,
         server_default=func.now(),
         nullable=False,
     )
