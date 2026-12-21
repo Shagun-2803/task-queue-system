@@ -18,8 +18,8 @@ jobs:
     name: Tests and coverage (SQLite, eager Celery)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -32,7 +32,7 @@ jobs:
         run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage.xml
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage
           path: coverage.xml
@@ -68,8 +68,8 @@ jobs:
       CELERY_TASK_ALWAYS_EAGER: "false"
       DISPATCH_INTERVAL: "0.2"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -77,18 +77,22 @@ jobs:
         run: pip install -r requirements.txt
       - name: Migrations on PostgreSQL (up, down, up) and models match them
         run: |
-          alembic upgrade head
-          alembic downgrade base
-          alembic upgrade head
-          alembic check
+          set -o pipefail
+          { alembic upgrade head && alembic downgrade base && alembic upgrade head && alembic check; } 2>&1 | tee migrations.log
       - name: Start a Celery worker, the dispatcher and the API
         run: |
           celery -A app.workers.celery_app worker --loglevel=info --concurrency=2 > worker.log 2>&1 &
           python -m app.scheduling.run_dispatcher > dispatcher.log 2>&1 &
           uvicorn app.main:app --host 127.0.0.1 --port 8000 > api.log 2>&1 &
       - name: Smoke test
-        run: python scripts/smoke_test.py http://127.0.0.1:8000 --expect-redis
-      - name: Logs
+        run: |
+          set -o pipefail
+          python scripts/smoke_test.py http://127.0.0.1:8000 --expect-redis 2>&1 | tee smoke.log
+      - name: Logs (also in the job summary, readable without signing in)
         if: always()
         run: |
-          for f in api.log dispatcher.log worker.log; do echo "=== $f"; tail -n 60 "$f"; done
+          for f in migrations.log smoke.log api.log dispatcher.log worker.log; do
+            [ -f "$f" ] || continue
+            echo "=== $f"; tail -n 60 "$f"
+            { echo "### $f"; echo '```'; tail -n 60 "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
