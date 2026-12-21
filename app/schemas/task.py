@@ -18,6 +18,8 @@ class TaskCreate(BaseModel):
     task_type: str = DEFAULT_TASK_TYPE
     # None = use the task type's policy default.
     max_retries: Optional[int] = Field(default=None, ge=0, le=10)
+    # Ids of existing tasks that must complete before this one may run.
+    depends_on: list[int] = Field(default_factory=list, max_length=50)
 
     @field_validator("task_type")
     @classmethod
@@ -51,6 +53,7 @@ class TaskResponse(BaseModel):
     max_retries: int
     created_at: datetime
     updated_at: datetime
+    depends_on: list[int] = []
     dispatched_at: Optional[datetime]
     started_at: Optional[datetime]
     completed_at: Optional[datetime]

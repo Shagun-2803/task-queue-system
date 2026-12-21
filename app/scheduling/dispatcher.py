@@ -34,11 +34,12 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable, Optional
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, exists, func, or_
+from sqlalchemy.orm import aliased
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models.task import Task, TaskStatus
+from app.models.task import Task, TaskStatus, task_dependencies
 from app.scheduling.priority_queue import PRIORITY_LEVELS, AgingPriorityQueue
 from app.scheduling.rate_limits import RateLimiter
 
@@ -103,9 +104,20 @@ class Dispatcher:
             if free == 0:
                 return result
 
+            # A task is runnable only if none of its parents is unfinished.
+            parent = aliased(Task)
+            has_unfinished_parent = exists().where(
+                task_dependencies.c.task_id == Task.id,
+                task_dependencies.c.depends_on_id == parent.id,
+                parent.status != TaskStatus.COMPLETED,
+            )
             candidates = (
                 db.query(Task)
-                .filter(Task.status == TaskStatus.PENDING, Task.dispatched_at.is_(None))
+                .filter(
+                    Task.status == TaskStatus.PENDING,
+                    Task.dispatched_at.is_(None),
+                    ~has_unfinished_parent,
+                )
                 .order_by(Task.id)  # equal keys then keep creation order
                 .all()
             )

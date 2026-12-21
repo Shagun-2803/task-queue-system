@@ -1,8 +1,9 @@
 """Task business logic and database operations."""
 import uuid
+from typing import Iterable
 from datetime import datetime
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.task import Task, TaskStatus
 from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
@@ -10,6 +11,10 @@ from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
 
 class TaskNotFound(Exception):
     """The task's row does not exist (never did, or was deleted)."""
+
+
+class DependencyError(ValueError):
+    """A dependency is unknown, or can never complete."""
 
 
 class TaskWillRetry(Exception):
@@ -44,6 +49,7 @@ class TaskService:
         priority: str,
         max_retries: int | None = None,
         task_type: str = DEFAULT_TASK_TYPE,
+        depends_on: Iterable[int] = (),
     ) -> Task:
         """Create a task and save it as PENDING; the dispatcher sends it to Celery.
 
@@ -70,23 +76,59 @@ class TaskService:
             max_retries=max_retries,
             status=TaskStatus.PENDING,
             celery_task_id=celery_task_id,
+            dependencies=self._load_dependencies(depends_on),
         )
         self.db.add(task)
         self.db.commit()
         # Keep a detached snapshot of the row as created, for the response in
         # case the task is deleted before we can re-read it.
         self.db.refresh(task)
+        task.depends_on  # load the dependency ids while still attached
         self.db.expunge(task)
 
-        from app.workers.celery_app import celery_app
-
-        if celery_app.conf.task_always_eager:
-            from app.scheduling.dispatcher import get_dispatcher
-
-            get_dispatcher().tick()
+        self._dispatch_now_if_eager()
 
         # Re-read: the worker may already have changed (or someone deleted) the row.
         return self.get_task(task.id) or task
+
+    def _load_dependencies(self, ids: Iterable[int]) -> list[Task]:
+        """The parent tasks for `ids`, checked: all exist, none can never complete.
+
+        A new task only gets edges to tasks that already exist, and nothing
+        points to the new task yet, so a single create can never close a
+        cycle. Cycles are only possible when several tasks are created
+        together (create_batch).
+        """
+        ids = list(dict.fromkeys(ids))  # drop duplicates, keep order
+        if not ids:
+            return []
+        parents = self.db.query(Task).filter(Task.id.in_(ids)).all()
+        missing = sorted(set(ids) - {p.id for p in parents})
+        if missing:
+            raise DependencyError(f"Unknown dependency task id(s): {missing}")
+        for parent in parents:
+            if parent.status in (TaskStatus.FAILED, TaskStatus.CANCELLED):
+                raise DependencyError(
+                    f"Dependency task {parent.id} is {parent.status.value}; "
+                    "a task depending on it could never run"
+                )
+        return parents
+
+    def _dispatch_now_if_eager(self) -> None:
+        """In eager mode there is no dispatcher process: dispatch here.
+
+        Each tick runs the tasks it sends (eagerly), which can make their
+        children runnable, so tick until a tick sends nothing.
+        """
+        from app.workers.celery_app import celery_app
+
+        if not celery_app.conf.task_always_eager:
+            return
+        from app.scheduling.dispatcher import get_dispatcher
+
+        for _ in range(10_000):  # a safety bound; each round finishes >= 1 task
+            if not get_dispatcher().tick().dispatched:
+                break
 
     def get_task(self, task_id: int) -> Task:
         """Get task by ID."""
@@ -102,7 +144,13 @@ class TaskService:
         total = query.count()
         # Without ORDER BY, SQL does not guarantee any row order, so OFFSET/LIMIT
         # pages could overlap or skip rows. id order = creation order.
-        tasks = query.order_by(Task.id).offset(skip).limit(limit).all()
+        tasks = (
+            query.options(selectinload(Task.dependencies))  # one query, not one per task
+            .order_by(Task.id)
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
         
         return total, tasks
 
