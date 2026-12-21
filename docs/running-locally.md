@@ -119,7 +119,10 @@ Ways to get Redis on Windows:
 > **Not verified here.** None of these three options, and neither the real
 > worker nor `docker compose`, was run while preparing this fork, because the
 > development machine had no Redis or Docker. Only the eager-mode setup above
-> and the test suite were actually run.
+> and the test suite were actually run on it. Later, the CI `end-to-end` job
+> ran a real worker and the dispatcher with Redis 7 and PostgreSQL 16 on
+> GitHub's servers (see [metrics-and-ci.md](metrics-and-ci.md)). Docker
+> Compose and real retry delays are still not verified.
 
 ## Why migrations (Alembic) instead of `create_all`
 

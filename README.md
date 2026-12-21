@@ -1,5 +1,7 @@
 # Task Queue System
 
+[![CI](https://github.com/Shagun-2803/task-queue-system/actions/workflows/ci.yml/badge.svg?branch=feature/portfolio-extensions)](https://github.com/Shagun-2803/task-queue-system/actions/workflows/ci.yml)
+
 ## Based on VivekChowdry/task-queue-system
 
 This repository is a fork of
@@ -63,6 +65,16 @@ changed or added in this fork.
   The next-run calculation is checked against a brute-force scan.
   `GET /api/v1/cron/next` previews the runs. Recurring scheduled tasks are
   not built yet. See [docs/cron.md](docs/cron.md).
+- **Metrics and CI:** `GET /metrics` gives task counts per status and
+  p50/p95/max of queue wait, run time and end-to-end time. The percentiles
+  are computed by hand with linear interpolation and checked against
+  Python's `statistics` module. A script checks that `API.md` documents
+  exactly the endpoints the app serves. GitHub Actions runs the tests with a
+  95 % coverage minimum, and an end-to-end job runs migrations on
+  PostgreSQL 16 and a smoke test with a real Celery worker and Redis 7.
+  Checking all this found two bugs, now fixed: a fresh-clone run showed
+  `created_at` losing its fractions of a second on SQLite, and the CI job
+  showed that an unpinned `kombu` stopped a real worker from starting. See [docs/metrics-and-ci.md](docs/metrics-and-ci.md).
 - **Documentation:** [docs/running-locally.md](docs/running-locally.md)
   (Windows, no Docker, and what eager mode does not show).
 
@@ -86,7 +98,7 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **Cron Expressions**: Validate a cron expression and preview its next run times (UTC)
 - **Priority Scheduling**: A dispatcher sends tasks to Celery in priority order, with aging (so low priority cannot starve) and a per-task-type token-bucket rate limit
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: 418 unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 452 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 
@@ -181,9 +193,10 @@ python -m app.scheduling.run_dispatcher                      # exactly one
 ```
 
 Honest status: I could not run option B on my machine (no Docker or Redis).
-The CI `end-to-end` job does the same thing on GitHub's servers, with
-PostgreSQL 16 and Redis 7: migrations, a worker, the dispatcher, the API
-and `scripts/smoke_test.py`.
+The CI `end-to-end` job does the same thing without Docker on GitHub's
+servers, with PostgreSQL 16 and Redis 7: migrations, a worker, the
+dispatcher, the API and `scripts/smoke_test.py`. It passes (from run #6).
+The Compose file itself is still not run anywhere.
 
 ## API Endpoints
 

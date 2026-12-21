@@ -130,8 +130,9 @@ Two jobs run on every push and pull request, with read-only permissions.
   - every task must have gone through the dispatcher;
   - `/metrics` must count them;
   - the cron preview must answer.
-- the logs of every process, printed to the job summary, which can be
-  read without signing in.
+- the logs of every process, printed to the job summary (visible when
+  signed in) and, if the job fails, the last 25 lines of each as
+  annotations, which anyone can read on the run page.
 
 **Still not covered by CI:**
 - **The Docker Compose file itself:** CI runs the same processes without
@@ -140,11 +141,34 @@ Two jobs run on every push and pull request, with read-only permissions.
   purpose, since the handler is still the original echo placeholder. Retries
   are covered by the eager-mode tests, which record the countdowns.
 
-**First runs (honest status):** the `tests` job passes on GitHub. The
-`end-to-end` job has **failed** on its first three runs (exit code 1 after
-about 1.5 minutes). I haven't found the cause yet: step logs need a
-signed-in account. The workflow now prints log tails as annotations when it
-fails, so the next run shows the reason on the public run page.
+**What the first runs found.** The `tests` job passed from the start. The
+`end-to-end` job failed on runs #1 to #5: the smoke test timed out with all
+four workflow tasks still `pending`. I couldn't see why, because step logs
+need a signed-in account, so I made the workflow print log tails as
+annotations on failure. Run #5 then showed the cause in `worker.log` and
+`dispatcher.log`:
+
+```
+kombu.exceptions.VersionMismatch: Redis transport requires redis-py
+versions 6.1.0 or later. You have 5.0.1
+```
+
+`requirements.txt` pinned `celery==5.3.4` and `redis==5.0.1`, but not
+`kombu`, the library Celery uses to talk to the broker. Celery 5.3.4 only
+asks for `kombu>=5.3.2,<6.0`, so a fresh install got the newest kombu
+(5.7.0), which rejects redis-py 5. `/health` still said Redis was
+connected, because it uses redis-py directly, not kombu. And the 450 local
+tests couldn't catch it, because eager mode never opens a broker
+connection.
+
+The fix pins `kombu==5.3.4`, the release that goes with Celery 5.3.4. I wrote
+the test first: `tests/unit/test_dependency_versions.py` calls kombu's own
+version check (`Channel._get_client`), which needs no Redis server. It
+failed with the same `VersionMismatch`, and it passes after the pin.
+**Run #6 passed both jobs.** This bug was in the setup inherited from the
+original project. It shows why unpinned transitive dependencies are risky
+(a lock file, for example from `pip-compile`, would pin all of them) and
+why eager-mode tests alone aren't enough.
 
 ## Tests
 
@@ -153,4 +177,5 @@ fails, so the next run shows the reason on the public run page.
 | `unit/test_percentiles.py` | 14 | worked examples, edge cases, monotonic in p, property test against `statistics.quantiles` |
 | `integration/test_metrics_api.py` | 10 | counts including zero statuses, exact p50/p95, only completed tasks, window, limits, rounding, `created_at` precision |
 | `unit/test_api_docs_check.py` | 5 | heading and OpenAPI parsing, both directions, the real `API.md` against the real app |
+| `unit/test_dependency_versions.py` | 2 | kombu's Redis transport accepts the pinned redis-py; kombu is pinned |
 | `unit/test_config_files.py` | +3 | the CI workflow's structure (Python 3.12, coverage minimum, docs check, services, smoke test) |
