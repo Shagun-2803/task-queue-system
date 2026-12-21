@@ -1,5 +1,7 @@
 """Main FastAPI application."""
 import logging
+from urllib.parse import urlsplit, urlunsplit
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -9,6 +11,15 @@ from app.core.config import settings
 # Configure logging
 logging.basicConfig(level=settings.log_level)
 logger = logging.getLogger(__name__)
+
+
+def redact_url(url: str) -> str:
+    """Hide the password in a connection URL before it goes into a log."""
+    parts = urlsplit(url)
+    if parts.password is None:
+        return url
+    netloc = parts.netloc.replace(f":{parts.password}@", ":***@", 1)
+    return urlunsplit(parts._replace(netloc=netloc))
 
 # Initialize FastAPI app
 app = FastAPI(
@@ -32,8 +43,8 @@ async def startup_event():
     """Initialize application on startup."""
     # The schema is managed by Alembic: run `alembic upgrade head` before starting.
     logger.info("Starting up Task Queue System")
-    logger.info(f"Database: {settings.database_url}")
-    logger.info(f"Redis: {settings.redis_url}")
+    logger.info("Database: %s", redact_url(settings.database_url))
+    logger.info("Redis: %s", redact_url(settings.redis_url))
 
 
 @app.on_event("shutdown")
