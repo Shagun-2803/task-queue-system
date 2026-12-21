@@ -38,6 +38,16 @@ def _fresh_schema():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _fresh_dispatcher():
+    """The dispatcher keeps token buckets in memory; start each test with new ones."""
+    from app.scheduling import dispatcher
+
+    dispatcher._dispatcher = None
+    yield
+    dispatcher._dispatcher = None
+
+
 @pytest.fixture
 def db_session():
     """A session on the same engine the worker uses."""

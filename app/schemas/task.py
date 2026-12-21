@@ -51,6 +51,7 @@ class TaskResponse(BaseModel):
     max_retries: int
     created_at: datetime
     updated_at: datetime
+    dispatched_at: Optional[datetime]
     started_at: Optional[datetime]
     completed_at: Optional[datetime]
     celery_task_id: Optional[str]

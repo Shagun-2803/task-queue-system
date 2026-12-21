@@ -66,6 +66,9 @@ class Task(Base):
     started_at = Column(DateTime(timezone=True), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     
+    # Set when the dispatcher hands the task to Celery (NULL = not yet sent).
+    dispatched_at = Column(DateTime(timezone=True), nullable=True)
+
     # Task execution
     celery_task_id = Column(String(255), nullable=True, unique=True)
     

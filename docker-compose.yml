@@ -65,3 +65,24 @@ services:
     volumes:
       - .:/app
     command: celery -A app.workers.celery_app worker --loglevel=info
+
+  # Sends pending tasks to Celery in priority order, within rate limits.
+  # Run exactly one: its token buckets live in memory.
+  dispatcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/taskqueue
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      api:
+        condition: service_started
+    volumes:
+      - .:/app
+    command: python -m app.scheduling.run_dispatcher
+    # depends_on only waits for the api to start, not for its migrations;
+    # if the dispatcher starts first and fails, it is simply restarted.
+    restart: on-failure

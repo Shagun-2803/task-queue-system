@@ -57,3 +57,15 @@ def test_dockerfile_uses_python_312():
     )
     assert "python:3.12" in first_from
 
+
+
+def test_compose_runs_exactly_one_dispatcher():
+    """With a real broker, tasks only leave PENDING through the dispatcher."""
+    services = _compose()["services"]
+    dispatchers = [s for s in services.values() if "app.scheduling.run_dispatcher" in str(s.get("command", ""))]
+    assert len(dispatchers) == 1
+    dispatcher = dispatchers[0]
+    assert dispatcher.get("deploy", {}).get("replicas", 1) == 1
+    assert "@postgres:5432" in dispatcher["environment"]["DATABASE_URL"]
+    assert "redis:6379" in dispatcher["environment"]["CELERY_BROKER_URL"]
+    assert "redis:6379" in dispatcher["environment"]["CELERY_RESULT_BACKEND"]

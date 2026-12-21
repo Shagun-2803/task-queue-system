@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session
 
 from app.models.task import Task, TaskStatus
 from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
-from app.workers.celery_app import process_task
 
 
 class TaskNotFound(Exception):
@@ -46,12 +45,16 @@ class TaskService:
         max_retries: int | None = None,
         task_type: str = DEFAULT_TASK_TYPE,
     ) -> Task:
-        """Create a task, save it as PENDING, then hand it to Celery.
+        """Create a task and save it as PENDING; the dispatcher sends it to Celery.
 
-        The API writes the row exactly once, *before* enqueueing. From then on
-        only the worker changes the status. Writing after enqueueing (as the
-        original code did) loses the worker's update whenever the worker
-        finishes first.
+        The API writes the row exactly once. From then on only the dispatcher
+        (dispatched_at) and the worker (status) change it. Writing after
+        enqueueing (as the original code did) loses the worker's update
+        whenever the worker finishes first.
+
+        In eager mode there is no separate dispatcher process, so a dispatch
+        tick runs right here; with a real broker the dispatcher process
+        (python -m app.scheduling.run_dispatcher) picks the task up.
         """
         # Choose the Celery id up front so it is stored in the same write.
         celery_task_id = str(uuid.uuid4())
@@ -75,7 +78,12 @@ class TaskService:
         self.db.refresh(task)
         self.db.expunge(task)
 
-        process_task.apply_async(args=(task.id, payload or {}), task_id=celery_task_id)
+        from app.workers.celery_app import celery_app
+
+        if celery_app.conf.task_always_eager:
+            from app.scheduling.dispatcher import get_dispatcher
+
+            get_dispatcher().tick()
 
         # Re-read: the worker may already have changed (or someone deleted) the row.
         return self.get_task(task.id) or task

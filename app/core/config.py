@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     # demos without Redis. Retry countdowns are NOT honoured in this mode.
     celery_task_always_eager: bool = False
 
+    # Dispatcher (app/scheduling/dispatcher.py)
+    # Seconds of waiting that raise a task by one priority level; 0 = no aging.
+    scheduler_aging_interval: float = 30.0
+    # Tasks sent to Celery but not finished; match the workers' total concurrency.
+    dispatch_max_in_flight: int = 8
+    # Seconds between dispatcher ticks (run_dispatcher loop).
+    dispatch_interval: float = 0.5
+
     # Logging
     log_level: str = "INFO"
 
