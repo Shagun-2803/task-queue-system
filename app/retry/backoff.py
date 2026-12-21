@@ -84,3 +84,12 @@ def full_jitter_delay(
     if not 0.0 <= r < 1.0:
         raise ValueError(f"rand() must return a value in [0, 1), got {r}")
     return r * backoff_ceiling(retry_number, policy)
+
+
+def worst_case_total_delay(policy: RetryPolicy) -> float:
+    """Longest possible total waiting time over all `policy.max_retries` retries.
+
+    That is the sum of the ceilings; with full jitter the *expected* total is
+    half of it.
+    """
+    return sum(backoff_ceiling(n, policy) for n in range(1, policy.max_retries + 1))
