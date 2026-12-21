@@ -66,9 +66,14 @@ Create a new task.
   "description": "string (optional)",
   "payload": "object (optional)",
   "priority": "low | normal | high | critical (default: normal)",
-  "max_retries": "integer (0-10, default: 3)"
+  "task_type": "default | http_request | email | report (default: default)",
+  "max_retries": "integer (0-10, default: the task type's policy, e.g. 3 for default)"
 }
 ```
+
+`task_type` selects the retry policy: exponential backoff with full jitter
+and a cap. An unknown type returns `422` listing the valid types. See
+[docs/retry-backoff.md](docs/retry-backoff.md).
 
 **Response:** `201 Created`
 ```json
@@ -280,7 +285,9 @@ pending ──→ processing ──→ completed
 pending / processing ──(cancel)──→ cancelled
 ```
 
-Each task is retried at most `max_retries` times (0-10, default 3).
+Each task is retried at most `max_retries` times (0-10, default from its
+`task_type` policy), waiting a random delay in [0, ceiling) before retry n,
+where ceiling = min(max_delay, base_delay × multiplier^(n−1)).
 
 ## Examples
 

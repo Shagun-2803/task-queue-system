@@ -35,6 +35,11 @@ changed or added in this fork.
     returns 409.
   - Deleted tasks are no longer retried by the worker.
   - `/health` has timeouts and understands eager mode.
+- **Retry policy written from scratch:** exponential backoff with full
+  jitter and a delay cap, with a policy per task type (`task_type`). It's a
+  pure, stdlib-only module (`app/retry/`) with property-style unit tests,
+  plus a simulation (`scripts/backoff_demo.py`) showing the effect of
+  jitter. See [docs/retry-backoff.md](docs/retry-backoff.md).
 - **Documentation:** [docs/running-locally.md](docs/running-locally.md)
   (Windows, no Docker, and what eager mode does not show).
 
@@ -53,10 +58,10 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **Message Queue**: Redis-backed Celery for reliable task distribution
 - **REST API**: Complete API for task management and monitoring
 - **Health Checks**: Built-in health monitoring for database and Redis
-- **Retry Logic**: Automatic task retries with exponential backoff (up to each task's `max_retries`; delays of 1, 2, 4, ... s)
+- **Retry Logic**: Automatic task retries with exponential backoff (up to each task's `max_retries`; exponential backoff with full jitter and a cap, per task type)
 - **Priority Levels**: Priority is stored and returned for each task (it does not affect scheduling yet)
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: 102 unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 157 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 
