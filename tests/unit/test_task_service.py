@@ -7,24 +7,6 @@ from app.models.task import Task, TaskStatus, TaskPriority
 from app.services.task_service import TaskService
 
 
-@pytest.fixture
-def db_session(tmp_path):
-    """Create a test database session."""
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import sessionmaker
-    from app.core.database import Base
-
-    database_url = f"sqlite:///{tmp_path}/test.db"
-    engine = create_engine(database_url, connect_args={"check_same_thread": False})
-    
-    Base.metadata.create_all(bind=engine)
-    SessionLocal = sessionmaker(bind=engine)
-    
-    db = SessionLocal()
-    yield db
-    db.close()
-
-
 def test_create_task(db_session: Session):
     """Test creating a task."""
     service = TaskService(db_session)

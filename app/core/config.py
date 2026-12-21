@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     # Celery
     celery_broker_url: str = "redis://localhost:6379/0"
     celery_result_backend: str = "redis://localhost:6379/0"
+    # When true, .delay() runs the task immediately in the calling process
+    # instead of sending it to Redis. Used by the test suite and for local
+    # demos without Redis. Retry countdowns are NOT honoured in this mode.
+    celery_task_always_eager: bool = False
 
     # Logging
     log_level: str = "INFO"
