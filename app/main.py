@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import cron, health, tasks, workflows
+from app.api import cron, health, metrics, tasks, workflows
 from app.core.config import settings
 
 # Configure logging
@@ -58,6 +58,7 @@ app.include_router(health.router)
 app.include_router(tasks.router)
 app.include_router(workflows.router)
 app.include_router(cron.router)
+app.include_router(metrics.router)
 
 
 @app.get("/")
