@@ -80,10 +80,12 @@ had in fact already finished, and only passed because the row wrongly said
 `processing`. Now the create tests expect `completed` (eager mode), and the
 cancel tests cancel a task that is genuinely still queued (`PENDING`).
 
-## Still open (later tasks)
+## Follow-up (Task 1)
 
-- `retry_count` is never increased, and Celery's hard-coded `max_retries=3`
-  ignores the task's own `max_retries` (Task 2).
-- The worker does not check whether a task was cancelled before running it.
-  Cancelling an already-finished task returns 200 instead of an error (Task 1).
-- `priority` is stored but not used for scheduling (Task 3).
+The same "who may overwrite whom" question came back for cancel, where two
+writers *legitimately* change the status. There, the fix is a
+compare-and-set: every status change is one conditional
+`UPDATE ... WHERE status IN (...)`. See [testing.md](testing.md).
+
+Still open: `priority` is stored but not used for scheduling (Task 3), and
+the retry delay is still a plain 1, 2, 4 s doubling (Task 2).

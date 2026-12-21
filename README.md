@@ -24,6 +24,17 @@ changed or added in this fork.
   `.env.example`.
 - **No passwords in logs:** the database password is no longer written to
   the startup log.
+- **Test suite (29 → 102 tests, branch coverage on):** validation,
+  filtering, cancel, delete, failure and retry paths, health. These tests
+  found 10 bugs, now fixed (one of them a regression of my own). See
+  [docs/testing.md](docs/testing.md).
+  - Status changes are now atomic compare-and-set updates, so a user's cancel
+    can't be overwritten by a finishing worker, and vice versa.
+  - Retries honour each task's `max_retries` and record `retry_count`.
+  - Unknown status filters return 422, and cancelling a finished task
+    returns 409.
+  - Deleted tasks are no longer retried by the worker.
+  - `/health` has timeouts and understands eager mode.
 - **Documentation:** [docs/running-locally.md](docs/running-locally.md)
   (Windows, no Docker, and what eager mode does not show).
 
@@ -42,10 +53,10 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **Message Queue**: Redis-backed Celery for reliable task distribution
 - **REST API**: Complete API for task management and monitoring
 - **Health Checks**: Built-in health monitoring for database and Redis
-- **Retry Logic**: Automatic task retries with exponential backoff (currently fixed at 3 retries with 1, 2 and 4 s delays; the per-task `max_retries` is not honoured yet)
+- **Retry Logic**: Automatic task retries with exponential backoff (up to each task's `max_retries`; delays of 1, 2, 4, ... s)
 - **Priority Levels**: Priority is stored and returned for each task (it does not affect scheduling yet)
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: Unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 102 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 

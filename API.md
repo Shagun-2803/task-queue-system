@@ -116,7 +116,10 @@ List all tasks with optional filtering.
 **Query Parameters:**
 - `skip` (integer): Number of records to skip (default: 0)
 - `limit` (integer): Number of records to return (default: 100, max: 1000)
-- `status` (string): Filter by status (pending, processing, completed, failed, cancelled)
+- `status` (string): Filter by status (pending, processing, completed, failed, cancelled).
+  Any other value returns `422 Unprocessable Entity`.
+
+Results are ordered by task id (oldest first), so pages do not overlap.
 
 **Response:** `200 OK`
 ```json
@@ -178,7 +181,9 @@ curl http://localhost:8000/api/v1/tasks/1
 
 #### POST /api/v1/tasks/{task_id}/cancel
 
-Cancel a pending or processing task.
+Cancel a pending or processing task. A processing task's code is not
+interrupted, but its result is discarded and the task stays `cancelled`.
+Cancelling an already cancelled task returns `200` with the task unchanged.
 
 **Parameter:**
 - `task_id` (integer): Task ID
@@ -196,7 +201,7 @@ Cancel a pending or processing task.
 
 **Error Responses:**
 - `404 Not Found`: Task does not exist
-- `400 Bad Request`: Task cannot be cancelled (already completed/failed)
+- `409 Conflict`: Task cannot be cancelled (already completed/failed)
 
 **Example:**
 ```bash
@@ -207,7 +212,9 @@ curl -X POST http://localhost:8000/api/v1/tasks/1/cancel
 
 #### DELETE /api/v1/tasks/{task_id}
 
-Delete a task from the system.
+Delete a task from the system, in any status. If it is still queued, its
+Celery message is revoked; a worker that receives a message for a deleted
+task skips it without retrying.
 
 **Parameter:**
 - `task_id` (integer): Task ID
@@ -233,6 +240,8 @@ curl -X DELETE http://localhost:8000/api/v1/tasks/1
 | 204 | No Content |
 | 400 | Bad Request |
 | 404 | Not Found |
+| 409 | Conflict (e.g. cancelling a finished task) |
+| 422 | Validation error (invalid body, query or path parameter) |
 | 500 | Internal Server Error |
 
 ## Rate Limiting
@@ -265,11 +274,13 @@ Access interactive API documentation at:
 
 ```
 pending ──→ processing ──→ completed
-                      ├──→ failed
-                      └──→ (retry) ──→ pending
-            
-            (cancelled from) ──→ cancelled
+   ▲                  ├──→ failed      (no retries left)
+   └──── (retry) ─────┘                (retries left: retry_count + 1)
+
+pending / processing ──(cancel)──→ cancelled
 ```
+
+Each task is retried at most `max_retries` times (0-10, default 3).
 
 ## Examples
 
