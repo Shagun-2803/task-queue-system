@@ -1,5 +1,11 @@
 # Task Queue System Architecture
 
+> **Note (fork):** this is the original project's architecture document. It
+> describes the design before this fork's changes: here the API no longer
+> sends tasks to Celery directly; a dispatcher does (by priority, within
+> rate limits, after dependencies). The current diagrams are in the README's
+> [Architecture](README.md#architecture) section.
+
 ## Overview
 
 The Task Queue System is a distributed microservice for asynchronous task processing. It provides a REST API for submitting jobs and monitors their execution using a message queue backed by Redis and PostgreSQL for persistence.

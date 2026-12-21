@@ -102,94 +102,104 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 ```
 task-queue-system/
 ├── app/
-│   ├── api/              # API endpoints
-│   │   ├── health.py     # Health check endpoints
-│   │   └── tasks.py      # Task CRUD endpoints
-│   ├── core/             # Core configuration
-│   │   ├── config.py     # Settings management
-│   │   └── database.py   # Database configuration
-│   ├── models/           # SQLAlchemy models
-│   │   └── task.py       # Task model
-│   ├── schemas/          # Pydantic schemas
-│   │   └── task.py       # Request/response schemas
-│   ├── services/         # Business logic
-│   │   └── task_service.py  # Task operations
-│   ├── workers/          # Celery workers
-│   │   └── celery_app.py    # Celery configuration
+│   ├── api/              # HTTP endpoints: tasks, workflows, cron, metrics, health
+│   ├── core/             # settings (config.py) and database setup
+│   ├── models/           # SQLAlchemy models: tasks, task_dependencies
+│   ├── schemas/          # Pydantic request/response schemas
+│   ├── services/         # TaskService: create, run, retry, cancel, cascade
+│   ├── workers/          # Celery app and the process_task worker task
+│   ├── scheduling/       # binary heap, aging priority queue, token bucket, dispatcher
+│   ├── retry/            # backoff with full jitter, per-task-type policies
+│   ├── dag/              # Kahn's algorithm, cycle detection, descendants
+│   ├── cron/             # cron lexer, recursive-descent parser, next run
+│   ├── metrics/          # percentiles (p50/p95)
 │   └── main.py           # FastAPI application
-├── tests/                # Test suite
-│   ├── unit/            # Unit tests
-│   └── integration/     # Integration tests
-├── requirements.txt      # Python dependencies
-├── docker-compose.yml   # Docker Compose configuration
-├── Dockerfile           # Docker image
-└── README.md           # This file
+├── alembic/              # database migrations (0001-0004)
+├── scripts/              # demos, API docs check, end-to-end smoke test
+├── tests/unit/           # pure logic, config files
+├── tests/integration/    # API, worker, dispatcher, migrations (SQLite, eager Celery)
+├── docs/                 # one document per feature (see "What I added")
+└── .github/workflows/    # CI
 ```
 
-## Quick Start
+## How to run
 
-### Prerequisites
+### Option A: Windows, no Docker, Redis or PostgreSQL (verified from a fresh clone)
 
-- Python 3.12
-- For the full system: PostgreSQL and Redis, or Docker & Docker Compose
-- For tests and a local demo: nothing else (SQLite + Celery eager mode)
+Uses SQLite and runs tasks inside the API process (Celery eager mode). Good
+for the tests and for trying the API. It does not show real queuing; see
+option B for that. In PowerShell:
 
-### Using Docker Compose
+```powershell
+git clone https://github.com/Shagun-2803/task-queue-system.git
+cd task-queue-system
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+
+# Settings: start from the example, switch to SQLite and eager mode
+Copy-Item .env.example .env
+(Get-Content .env) -replace '^DATABASE_URL=.*', 'DATABASE_URL=sqlite:///./taskqueue.db' -replace '^CELERY_TASK_ALWAYS_EAGER=.*', 'CELERY_TASK_ALWAYS_EAGER=true' | Set-Content .env
+
+alembic upgrade head          # create the database schema
+python -m pytest -q           # run the tests
+uvicorn app.main:app --port 8000
+```
+
+Then, in a second terminal (or open http://127.0.0.1:8000/docs):
+
+```powershell
+curl.exe -X POST http://127.0.0.1:8000/api/v1/tasks -H "Content-Type: application/json" -d '{\"name\": \"hello\", \"priority\": \"high\"}'
+curl.exe http://127.0.0.1:8000/metrics
+python scripts/smoke_test.py http://127.0.0.1:8000
+```
+
+If `Activate.ps1` is blocked by the execution policy, run
+`Set-ExecutionPolicy -Scope Process RemoteSigned` in that terminal first.
+On macOS or Linux, use `python3.12 -m venv .venv`, `source .venv/bin/activate`
+and `cp .env.example .env`.
+
+### Option B: the full system (PostgreSQL, Redis, worker, dispatcher)
+
+With Docker:
 
 ```bash
-# Copy environment configuration
 cp .env.example .env
-
-# Start all services (the api service runs `alembic upgrade head` first)
-docker-compose up -d
-
-# Access API
+docker-compose up -d          # postgres, redis, api (runs migrations first), worker, dispatcher
 curl http://localhost:8000/health
 ```
 
-### Local Development
+Without Docker, start PostgreSQL and Redis yourself (on Windows: WSL,
+Memurai or Docker; see [docs/running-locally.md](docs/running-locally.md)),
+keep the defaults from `.env.example`, and run three processes:
 
 ```bash
-# Create virtual environment (Python 3.12)
-python3.12 -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Set up environment
-cp .env.example .env
-
-# Create the database schema
 alembic upgrade head
-
-# Start API server
-uvicorn app.main:app --reload
-
-# In another terminal, start Celery worker (add --pool=solo on Windows)
-celery -A app.workers.celery_app worker --loglevel=info
-
-# In a third terminal, start the dispatcher (sends pending tasks to Celery
-# by priority, within rate limits). Run exactly one.
-python -m app.scheduling.run_dispatcher
+uvicorn app.main:app --port 8000
+celery -A app.workers.celery_app worker --loglevel=info      # add --pool=solo on Windows
+python -m app.scheduling.run_dispatcher                      # exactly one
 ```
 
-No Redis, PostgreSQL or Docker? Set `DATABASE_URL=sqlite:///./taskqueue.db`
-and `CELERY_TASK_ALWAYS_EAGER=true` in `.env` to run tasks inside the API
-process. See [docs/running-locally.md](docs/running-locally.md) for
-step-by-step Windows instructions and what that mode does not show.
+Honest status: I could not run option B on my machine (no Docker or Redis).
+The CI `end-to-end` job does the same thing on GitHub's servers, with
+PostgreSQL 16 and Redis 7: migrations, a worker, the dispatcher, the API
+and `scripts/smoke_test.py`.
 
 ## API Endpoints
 
-### Health Check
-- `GET /health` - Check application health status
+Full reference: [API.md](API.md). `scripts/check_api_docs.py` (run in CI)
+fails if it and the code disagree.
 
-### Tasks
-- `POST /api/v1/tasks` - Create a new task
-- `GET /api/v1/tasks` - List tasks (with filtering)
-- `GET /api/v1/tasks/{task_id}` - Get task details
-- `POST /api/v1/tasks/{task_id}/cancel` - Cancel a task
-- `DELETE /api/v1/tasks/{task_id}` - Delete a task
+- `GET /` - name and version
+- `GET /health` - database and Redis status
+- `GET /metrics` - task counts per status, latency p50/p95
+- `POST /api/v1/tasks` - create a task (`priority`, `task_type`, `depends_on`, ...)
+- `GET /api/v1/tasks` - list tasks (filter by status, paginated)
+- `GET /api/v1/tasks/{task_id}` - task details
+- `POST /api/v1/tasks/{task_id}/cancel` - cancel (and its dependent tasks)
+- `DELETE /api/v1/tasks/{task_id}` - delete
+- `POST /api/v1/workflows` - several dependent tasks at once (cycles rejected)
+- `GET /api/v1/cron/next` - check a cron expression, preview its next runs
 
 ## Task Creation Example
 
@@ -208,43 +218,73 @@ curl -X POST http://localhost:8000/api/v1/tasks \
   }'
 ```
 
-## Task Status
+## Architecture
 
-- `pending` - Task created, waiting to be processed
-- `processing` - Task is being executed
-- `completed` - Task finished successfully
-- `failed` - Task execution failed
-- `cancelled` - Task was cancelled
+```mermaid
+flowchart LR
+    client([Client]) -->|HTTP| api[FastAPI API]
+    api -->|"store task: pending"| db[(PostgreSQL)]
+    api -->|"read status, metrics"| db
+    dispatcher["Dispatcher: priority with aging,<br/>rate limits, dependencies"] -->|"load runnable tasks, claim"| db
+    dispatcher -->|"send, only to free worker slots"| redis[(Redis broker)]
+    redis --> worker[Celery worker]
+    worker -->|"status, result, retries"| db
+```
+
+The API only stores a task. The dispatcher decides what runs next and sends
+it to Redis only when a worker slot is free, so the order is decided in the
+dispatcher's priority queue, not by Redis's first-in-first-out list. See
+[docs/priority-scheduling.md](docs/priority-scheduling.md).
+([ARCHITECTURE.md](ARCHITECTURE.md) is the original project's description,
+from before the dispatcher.)
+
+### Task lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: created
+    pending --> processing: dispatched, worker starts it
+    processing --> completed: success
+    processing --> pending: failed, retries left
+    processing --> failed: failed, no retries left
+    pending --> cancelled: cancelled, or a dependency failed
+    processing --> cancelled: cancelled
+    completed --> [*]
+    failed --> [*]
+    cancelled --> [*]
+```
+
+- `pending` - waiting: for its parents, a free worker slot, a rate-limit
+  token, or a retry delay
+- `processing` - running on a worker
+- `completed` - finished successfully
+- `failed` - failed with no retries left; tasks that depend on it are cancelled
+- `cancelled` - cancelled by a user, or because a task it depends on failed
 
 ## Running Tests
 
 ```bash
-# Run all tests
-pytest
-
-# Run with coverage
-pytest --cov=app tests/
-
-# Run specific test file
-pytest tests/unit/test_task_service.py
-
-# Run integration tests only
-pytest tests/integration/
+python -m pytest -q                                              # all tests
+python -m pytest -q --cov=app --cov-report=term-missing          # with branch coverage
+python -m pytest tests/unit                                      # pure logic only
+python scripts/check_api_docs.py                                 # API.md matches the code
 ```
+
+The tests use SQLite and Celery in eager mode, so they need no Redis,
+PostgreSQL or Docker. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml))
+runs them with a 95 % coverage minimum, plus the end-to-end job described
+above.
 
 ## Configuration
 
-Edit `.env` file to customize:
+All settings, with comments, are in [.env.example](.env.example) (a test
+checks it lists every setting). The main ones:
 
-- `DATABASE_URL` - PostgreSQL connection string
-- `REDIS_URL` - Redis connection URL
-- `API_HOST` / `API_PORT` - API server address
-- `LOG_LEVEL` - Logging verbosity
-- `DEBUG` - Development mode
-
-## Architecture
-
-See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed architecture documentation.
+- `DATABASE_URL` - PostgreSQL (or SQLite) connection string
+- `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `REDIS_URL` - Redis
+- `CELERY_TASK_ALWAYS_EAGER` - run tasks inside the API process (no Redis)
+- `DISPATCH_MAX_IN_FLIGHT`, `DISPATCH_INTERVAL`, `SCHEDULER_AGING_INTERVAL` - dispatcher
+- `API_HOST` / `API_PORT`, `LOG_LEVEL`, `DEBUG`
 
 ## Contributing
 
