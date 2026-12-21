@@ -5,6 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.task import Task, TaskStatus
+from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
 from app.workers.celery_app import process_task
 
 
@@ -35,7 +36,15 @@ class TaskService:
         """Initialize service with database session."""
         self.db = db
 
-    def create_task(self, name: str, description: str, payload: dict, priority: str, max_retries: int) -> Task:
+    def create_task(
+        self,
+        name: str,
+        description: str,
+        payload: dict,
+        priority: str,
+        max_retries: int | None = None,
+        task_type: str = DEFAULT_TASK_TYPE,
+    ) -> Task:
         """Create a task, save it as PENDING, then hand it to Celery.
 
         The API writes the row exactly once, *before* enqueueing. From then on
@@ -45,8 +54,12 @@ class TaskService:
         """
         # Choose the Celery id up front so it is stored in the same write.
         celery_task_id = str(uuid.uuid4())
+        policy = get_policy(task_type)
+        if max_retries is None:  # not "if not max_retries": 0 is a valid choice
+            max_retries = policy.max_retries
         task = Task(
             name=name,
+            task_type=task_type,
             description=description,
             payload=payload,
             priority=priority,

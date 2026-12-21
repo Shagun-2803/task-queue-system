@@ -24,6 +24,7 @@ def create_task(
         payload=task_data.payload,
         priority=task_data.priority,
         max_retries=task_data.max_retries,
+        task_type=task_data.task_type,
     )
     return task
 

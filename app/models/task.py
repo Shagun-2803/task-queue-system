@@ -34,6 +34,10 @@ class Task(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), index=True, nullable=False)
+    # Selects the retry policy (app/retry/policies.py); validated by the API.
+    task_type = Column(
+        String(50), nullable=False, default="default", server_default="default", index=True
+    )
     description = Column(Text, nullable=True)
     status = Column(SQLEnum(TaskStatus), default=TaskStatus.PENDING, index=True)
     priority = Column(SQLEnum(TaskPriority), default=TaskPriority.NORMAL)

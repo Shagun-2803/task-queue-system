@@ -2,9 +2,10 @@
 from datetime import datetime
 from typing import Optional, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.task import TaskStatus, TaskPriority
+from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
 
 
 class TaskCreate(BaseModel):
@@ -14,7 +15,15 @@ class TaskCreate(BaseModel):
     description: Optional[str] = None
     payload: Optional[dict] = None
     priority: TaskPriority = TaskPriority.NORMAL
-    max_retries: int = Field(default=3, ge=0, le=10)
+    task_type: str = DEFAULT_TASK_TYPE
+    # None = use the task type's policy default.
+    max_retries: Optional[int] = Field(default=None, ge=0, le=10)
+
+    @field_validator("task_type")
+    @classmethod
+    def task_type_must_have_a_policy(cls, value: str) -> str:
+        get_policy(value)  # raises UnknownTaskType (a ValueError) -> 422
+        return value
 
 
 class TaskUpdate(BaseModel):
@@ -31,6 +40,7 @@ class TaskResponse(BaseModel):
 
     id: int
     name: str
+    task_type: str
     description: Optional[str]
     status: TaskStatus
     priority: TaskPriority
