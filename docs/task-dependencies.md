@@ -181,22 +181,28 @@ Design decisions:
 
 ## Honest limitations
 
-- **A race between creating a child and its parent failing:**
+- **A race between creating a child and its parent failing, now
+  self-healing:**
   1. The API checks that the parent isn't failed.
   2. The worker marks the parent failed and cancels its descendants.
   3. The API commits the new child.
 
-  The child missed the cascade, so it is never cancelled and never runs.
-  The window is milliseconds, but it's real. Possible fixes:
-  - Lock the parent rows while creating (`SELECT ... FOR UPDATE` on
-    PostgreSQL).
-  - Or have the dispatcher sweep regularly for pending tasks with a
-    failed or cancelled parent.
+  The child missed the cascade. A crash between the two commits ("parent
+  failed", then "descendants cancelled") leaves the same state.
 
-  The sweep would also cover the next case.
-- **Two commits, not one:** marking the parent failed and cancelling its
-  descendants are separate commits. A crash in between leaves descendants
-  waiting forever. The same sweep would repair this.
+  **Fix:** at the start of every tick, the dispatcher runs
+  `cancel_orphaned_tasks()`.
+  - It is one join query that finds failed or cancelled parents which
+    still have `pending` children, and runs the normal cascade for each.
+  - It runs before the free-slot check, so it repairs even when all
+    workers are busy.
+  - Such a child is cancelled within one tick (0.5 s by default). It can
+    never run in the meantime, because its parent isn't `completed`.
+
+  The race is therefore *repaired*, not *prevented*. Preventing it would
+  need row locks (`SELECT ... FOR UPDATE` on the parents while creating),
+  which SQLite doesn't support. A repair loop also covers crashes, which
+  locks wouldn't.
 - **One query per level:** a chain 1,000 deep needs 1,000 queries. A
   PostgreSQL recursive CTE (`WITH RECURSIVE`) would do it in one query.
   The level-by-level BFS is kept because it works on SQLite too and is
@@ -216,5 +222,5 @@ Design decisions:
 | `unit/test_dag.py` | 22 | chain, diamond, ties, self-loop, 2- and 3-cycles inside larger graphs (only the cycle reported), unknown nodes, 300 random DAGs plus 300 with a back edge (properties), descendants including on a cycle |
 | `integration/test_dependency_storage.py` | 6 | primary key, relationship, foreign keys enforced on SQLite, cascade on delete, no duplicate edge |
 | `integration/test_dependencies_api.py` | 10 | `depends_on` validation, child waits for its parent, two parents, blocked tasks use no slots or tokens |
-| `integration/test_dependency_failures.py` | 10 | chain and diamond failure, retries left, unrelated tasks, cancel and delete cascades (4 of these fail on the code before the fix) |
+| `integration/test_dependency_failures.py` | 15 | chain and diamond failure, retries left, unrelated tasks, cancel and delete cascades (4 fail on the code before that fix); the dispatcher sweep repairing a missed cascade, also with no free slot (5, all failed before the sweep) |
 | `integration/test_workflows_api.py` | 15 | dependency order and ids, cycle path, keys, all-or-nothing including the rollback, a failing branch |

@@ -78,7 +78,7 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **Task Dependencies**: Tasks can wait for other tasks (`depends_on`); workflows of dependent tasks are created in one request, with cycle detection
 - **Priority Scheduling**: A dispatcher sends tasks to Celery in priority order, with aging (so low priority cannot starve) and a per-task-type token-bucket rate limit
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: 293 unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 298 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 

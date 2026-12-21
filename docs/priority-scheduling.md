@@ -34,7 +34,8 @@ absorb.
 POST /tasks ──► DB (pending, not dispatched)
                       │   every tick (0.5 s)
                       ▼
-   dispatcher: free slots = max_in_flight − in flight
+   dispatcher: cancel tasks whose parent failed (repair, see task-dependencies.md)
+               free slots = max_in_flight − in flight
                order by aged priority (heap)
                token for this task type?  no → skip, try the next task
                claim (compare-and-set on dispatched_at) → send to Celery
