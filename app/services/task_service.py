@@ -84,26 +84,6 @@ class TaskService:
         
         return total, tasks
 
-    def update_task_status(self, task_id: int, status: TaskStatus, result: dict = None, error: str = None) -> Task:
-        """Update task status."""
-        task = self.get_task(task_id)
-        if task:
-            task.status = status
-            if result:
-                task.result = result
-            if error:
-                task.error_message = error
-            
-            if status == TaskStatus.PROCESSING and not task.started_at:
-                task.started_at = datetime.utcnow()
-            elif status in (TaskStatus.COMPLETED, TaskStatus.FAILED, TaskStatus.CANCELLED):
-                task.completed_at = datetime.utcnow()
-            
-            self.db.commit()
-            self.db.refresh(task)
-        
-        return task
-
     def _transition(self, task_id: int, allowed_from: tuple, to: TaskStatus, **fields) -> bool:
         """Atomically move a task to `to`, but only if its status is in `allowed_from`.
 

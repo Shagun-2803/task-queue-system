@@ -4,6 +4,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.models.task import Task, TaskStatus, TaskPriority
+from app.core.database import SessionLocal
 from app.services.task_service import TaskService
 
 
@@ -65,29 +66,6 @@ def test_get_tasks(db_session: Session):
     assert len(tasks) == 3
 
 
-def test_update_task_status(db_session: Session):
-    """Test updating task status."""
-    service = TaskService(db_session)
-    
-    task = service.create_task(
-        name="Test Task",
-        description=None,
-        payload=None,
-        priority=TaskPriority.NORMAL,
-        max_retries=3,
-    )
-    
-    updated = service.update_task_status(
-        task.id,
-        TaskStatus.COMPLETED,
-        result={"status": "success"},
-    )
-    
-    assert updated.status == TaskStatus.COMPLETED
-    assert updated.result == {"status": "success"}
-    assert updated.completed_at is not None
-
-
 def test_cancel_task(db_session: Session):
     """Test cancelling a task that is still waiting for a worker."""
     service = TaskService(db_session)
@@ -120,3 +98,43 @@ def test_delete_task(db_session: Session):
     
     assert result is True
     assert service.get_task(task_id) is None
+
+
+# --- edge cases of the service, not reachable through the happy path --------
+
+def test_service_operations_on_unknown_id(db_session: Session):
+    service = TaskService(db_session)
+
+    assert service.get_task(999) is None
+    assert service.cancel_task(999) is None
+    assert service.delete_task(999) is False
+    assert service.record_failure(999, "oops") is False
+
+
+def test_concurrent_cancels_both_succeed(db_session: Session, monkeypatch):
+    """Two cancel requests race: the second one loses the compare-and-set,
+    re-reads the row, sees CANCELLED and still answers success."""
+    task = Task(name="t", status=TaskStatus.PENDING)
+    db_session.add(task)
+    db_session.commit()
+
+    original = TaskService._transition
+
+    def other_request_cancels_first(self, task_id, allowed_from, to, **fields):
+        other = SessionLocal()
+        try:
+            original(TaskService(other), task_id, allowed_from, to, **fields)
+        finally:
+            other.close()
+        return original(self, task_id, allowed_from, to, **fields)
+
+    monkeypatch.setattr(TaskService, "_transition", other_request_cancels_first)
+
+    result = TaskService(db_session).cancel_task(task.id)
+
+    assert result.status == TaskStatus.CANCELLED
+
+
+def test_task_repr():
+    task = Task(id=7, name="report", status=TaskStatus.PENDING)
+    assert repr(task) == "<Task(id=7, name=report, status=TaskStatus.PENDING)>"
