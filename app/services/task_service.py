@@ -8,6 +8,10 @@ from app.models.task import Task, TaskStatus
 from app.workers.celery_app import process_task
 
 
+class TaskNotFound(Exception):
+    """The task's row does not exist (never did, or was deleted)."""
+
+
 class TaskStateConflict(Exception):
     """The requested change is not allowed in the task's current status."""
 
@@ -40,12 +44,15 @@ class TaskService:
         )
         self.db.add(task)
         self.db.commit()
+        # Keep a detached snapshot of the row as created, for the response in
+        # case the task is deleted before we can re-read it.
+        self.db.refresh(task)
+        self.db.expunge(task)
 
         process_task.apply_async(args=(task.id, payload or {}), task_id=celery_task_id)
 
-        # Re-read: the worker may already have changed the row.
-        self.db.refresh(task)
-        return task
+        # Re-read: the worker may already have changed (or someone deleted) the row.
+        return self.get_task(task.id) or task
 
     def get_task(self, task_id: int) -> Task:
         """Get task by ID."""
@@ -112,7 +119,7 @@ class TaskService:
         """
         task = self.get_task(task_id)
         if not task:
-            raise ValueError(f"Task {task_id} not found")
+            raise TaskNotFound(f"Task {task_id} not found")
 
         started = self._transition(
             task_id,
@@ -205,6 +212,8 @@ class TaskService:
         """Delete a task from database."""
         task = self.get_task(task_id)
         if task:
+            if task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING):
+                self._revoke(task)
             self.db.delete(task)
             self.db.commit()
             return True
