@@ -35,6 +35,19 @@ All responses are in JSON format.
 
 ## Endpoints
 
+### Service
+
+#### GET /
+
+Name and version of the API, and where the interactive docs are.
+
+**Response:**
+```json
+{"message": "Task Queue System API", "version": "1.0.0", "docs": "/docs"}
+```
+
+---
+
 ### Health Check
 
 #### GET /health
@@ -50,6 +63,38 @@ Check the health status of the application.
   "timestamp": "2024-01-15T10:30:00Z"
 }
 ```
+
+---
+
+### Metrics
+
+#### GET /metrics
+
+Task counts per status, and latency percentiles (in seconds) over the
+`window` most recently completed tasks.
+
+**Query parameter:** `window` (1-10000, default 1000)
+
+**Response:**
+```json
+{
+  "tasks_by_status": {"pending": 0, "processing": 0, "completed": 19, "failed": 0, "cancelled": 0},
+  "latency_seconds": {
+    "window": 1000,
+    "sample_size": 19,
+    "queue_wait": {"count": 19, "p50": 0.455983, "p95": 2.13431, "max": 2.162337},
+    "run_time":   {"count": 19, "p50": 0.005569, "p95": 0.013817, "max": 0.020992},
+    "end_to_end": {"count": 19, "p50": 0.465549, "p95": 2.140345, "max": 2.166728}
+  }
+}
+```
+
+- `queue_wait`: created until first started (waiting for a worker, a
+  rate-limit token or parent tasks)
+- `run_time`: first started until completed (includes waits between retries)
+- `end_to_end`: created until completed
+- p50 is the typical task; p95 means 1 task in 20 is slower. Computed by
+  hand (linear interpolation); see [docs/metrics-and-ci.md](docs/metrics-and-ci.md).
 
 ---
 
