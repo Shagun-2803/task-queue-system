@@ -23,7 +23,9 @@ celery_app.conf.update(
 logger = logging.getLogger(__name__)
 
 
-@celery_app.task(bind=True, max_retries=3)
+# max_retries=None: Celery does not limit retries itself; each task's own
+# `max_retries` column decides (see TaskService.record_failure).
+@celery_app.task(bind=True, max_retries=None)
 def process_task(self, task_id: int, payload: dict):
     """
     Process a task asynchronously.
@@ -35,7 +37,7 @@ def process_task(self, task_id: int, payload: dict):
     Returns:
         Task result
     """
-    from app.services.task_service import TaskNotFound, TaskService
+    from app.services.task_service import TaskNotFound, TaskService, TaskWillRetry
     from app.core.database import SessionLocal
 
     db = SessionLocal()
@@ -48,8 +50,12 @@ def process_task(self, task_id: int, payload: dict):
         # bring it back, so acknowledge the message and move on.
         logger.warning("Task %s no longer exists; skipping", task_id)
         return None
-    except Exception as exc:
-        # Retry task with exponential backoff
-        raise self.retry(exc=exc, countdown=2 ** self.request.retries)
+    except TaskWillRetry as retry:
+        # Delay before the next attempt: 1, 2, 4, ... seconds (unchanged from
+        # the original project; replaced by a proper backoff policy later).
+        countdown = 2 ** (retry.retry_count - 1)
+        raise self.retry(exc=retry.__cause__, countdown=countdown)
+    # Any other exception is a final failure (already recorded as FAILED):
+    # it propagates and Celery marks the Celery task as failed.
     finally:
         db.close()

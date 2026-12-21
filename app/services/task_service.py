@@ -12,6 +12,18 @@ class TaskNotFound(Exception):
     """The task's row does not exist (never did, or was deleted)."""
 
 
+class TaskWillRetry(Exception):
+    """The attempt failed and the task has been put back to PENDING for another try.
+
+    `retry_count` is the number of retries recorded so far (1 after the first
+    failure). The original error is available as ``__cause__``.
+    """
+
+    def __init__(self, task_id: int, retry_count: int):
+        super().__init__(f"Task {task_id} will be retried (retry {retry_count})")
+        self.retry_count = retry_count
+
+
 class TaskStateConflict(Exception):
     """The requested change is not allowed in the task's current status."""
 
@@ -135,13 +147,9 @@ class TaskService:
         try:
             result = self._run(task, payload)
         except Exception as e:
-            self._transition(
-                task_id,
-                (TaskStatus.PROCESSING,),
-                TaskStatus.FAILED,
-                error_message=f"Task execution failed: {e}",
-                completed_at=datetime.utcnow(),
-            )
+            if self.record_failure(task_id, f"Task execution failed: {e}"):
+                task = self.get_task(task_id)
+                raise TaskWillRetry(task_id, task.retry_count) from e
             raise
 
         # If the user cancelled while _run was working, this matches no row
@@ -151,9 +159,39 @@ class TaskService:
             (TaskStatus.PROCESSING,),
             TaskStatus.COMPLETED,
             result=result,
+            error_message=None,  # clear the error of an earlier failed attempt
             completed_at=datetime.utcnow(),
         )
         return result
+
+    def record_failure(self, task_id: int, error: str) -> bool:
+        """Record a failed attempt and decide whether to retry. Returns True to retry.
+
+        The task's own `max_retries` decides: with retries left the task goes
+        back to PENDING (so the next attempt may start it again) with
+        retry_count + 1; otherwise it becomes FAILED. Both are compare-and-set
+        from PROCESSING, so a task cancelled during the attempt stays cancelled
+        and is not retried.
+        """
+        task = self.get_task(task_id)
+        if task is None:
+            return False
+        if task.retry_count < task.max_retries:
+            return self._transition(
+                task_id,
+                (TaskStatus.PROCESSING,),
+                TaskStatus.PENDING,
+                retry_count=Task.retry_count + 1,  # computed by the database
+                error_message=error,
+            )
+        self._transition(
+            task_id,
+            (TaskStatus.PROCESSING,),
+            TaskStatus.FAILED,
+            error_message=error,
+            completed_at=datetime.utcnow(),
+        )
+        return False
 
     def _run(self, task: Task, payload: dict) -> dict:
         """Do the actual work for a task and return its result.
