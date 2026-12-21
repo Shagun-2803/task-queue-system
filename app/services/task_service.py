@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.dag.graph import descendants
+from app.dag.graph import descendants, topological_order
 from app.models.task import Task, TaskStatus, task_dependencies
 from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
 
@@ -66,20 +66,13 @@ class TaskService:
         tick runs right here; with a real broker the dispatcher process
         (python -m app.scheduling.run_dispatcher) picks the task up.
         """
-        # Choose the Celery id up front so it is stored in the same write.
-        celery_task_id = str(uuid.uuid4())
-        policy = get_policy(task_type)
-        if max_retries is None:  # not "if not max_retries": 0 is a valid choice
-            max_retries = policy.max_retries
-        task = Task(
+        task = self._new_task(
             name=name,
-            task_type=task_type,
             description=description,
             payload=payload,
             priority=priority,
             max_retries=max_retries,
-            status=TaskStatus.PENDING,
-            celery_task_id=celery_task_id,
+            task_type=task_type,
             dependencies=self._load_dependencies(depends_on),
         )
         self.db.add(task)
@@ -94,6 +87,68 @@ class TaskService:
 
         # Re-read: the worker may already have changed (or someone deleted) the row.
         return self.get_task(task.id) or task
+
+    def create_workflow(self, specs: list) -> list[tuple[str, Task]]:
+        """Create several tasks with dependencies between them, all or nothing.
+
+        `specs` are WorkflowTaskCreate objects: each has a `key`, `after`
+        (keys in this workflow) and `depends_on` (existing task ids).
+
+        1. topological_order (Kahn's algorithm) over the keys: raises
+           UnknownDependency for an unknown key and CycleError for a cycle,
+           before anything is written.
+        2. Tasks are built in that order, so every parent object exists before
+           its children refer to it, and the ids come out in that order too.
+        3. One commit. Any error rolls back, so nothing is half-created.
+
+        Returns [(key, task)] in topological order.
+        """
+        order = topological_order({spec.key: spec.after for spec in specs})
+        spec_by_key = {spec.key: spec for spec in specs}
+        created: dict[str, Task] = {}
+        try:
+            for key in order:
+                spec = spec_by_key[key]
+                in_workflow = [created[k] for k in dict.fromkeys(spec.after)]
+                created[key] = self._new_task(
+                    name=spec.name,
+                    description=spec.description,
+                    payload=spec.payload,
+                    priority=spec.priority,
+                    max_retries=spec.max_retries,
+                    task_type=spec.task_type,
+                    dependencies=self._load_dependencies(spec.depends_on) + in_workflow,
+                )
+            self.db.add_all(created.values())
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        ids = {key: task.id for key, task in created.items()}
+
+        self._dispatch_now_if_eager()
+
+        self.db.expire_all()
+        result = []
+        for key in order:
+            task = self.get_task(ids[key])
+            if task is not None:  # could have been deleted meanwhile
+                result.append((key, task))
+        return result
+
+    def _new_task(self, *, max_retries, task_type, dependencies, **fields) -> Task:
+        """A new PENDING task row (not yet added to the session)."""
+        if max_retries is None:  # not "if not max_retries": 0 is a valid choice
+            max_retries = get_policy(task_type).max_retries
+        return Task(
+            task_type=task_type,
+            max_retries=max_retries,
+            status=TaskStatus.PENDING,
+            # Chosen up front so it is stored in the same write as the row.
+            celery_task_id=str(uuid.uuid4()),
+            dependencies=dependencies,
+            **fields,
+        )
 
     def _load_dependencies(self, ids: Iterable[int]) -> list[Task]:
         """The parent tasks for `ids`, checked: all exist, none can never complete.

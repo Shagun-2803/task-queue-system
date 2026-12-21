@@ -28,6 +28,30 @@ class TaskCreate(BaseModel):
         return value
 
 
+class WorkflowTaskCreate(TaskCreate):
+    """One task of a workflow. `key` names it inside the request only."""
+
+    key: str = Field(..., min_length=1, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
+    # Keys of other tasks in the same workflow that must complete first.
+    after: list[str] = Field(default_factory=list, max_length=50)
+
+
+class WorkflowCreate(BaseModel):
+    """Several tasks, created together (all or nothing)."""
+
+    tasks: list[WorkflowTaskCreate] = Field(..., min_length=1, max_length=100)
+
+    @field_validator("tasks")
+    @classmethod
+    def keys_must_be_unique(cls, tasks):
+        seen = set()
+        for task in tasks:
+            if task.key in seen:
+                raise ValueError(f"duplicate key {task.key!r}")
+            seen.add(task.key)
+        return tasks
+
+
 class TaskUpdate(BaseModel):
     """Schema for updating a task."""
 
@@ -61,6 +85,16 @@ class TaskResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class WorkflowTaskResponse(TaskResponse):
+    key: str
+
+
+class WorkflowResponse(BaseModel):
+    """The created tasks, parents before children (a topological order)."""
+
+    tasks: list[WorkflowTaskResponse]
 
 
 class TaskListResponse(BaseModel):

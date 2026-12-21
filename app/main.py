@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import tasks, health
+from app.api import health, tasks, workflows
 from app.core.config import settings
 
 # Configure logging
@@ -56,6 +56,7 @@ async def shutdown_event():
 # Include routers
 app.include_router(health.router)
 app.include_router(tasks.router)
+app.include_router(workflows.router)
 
 
 @app.get("/")
