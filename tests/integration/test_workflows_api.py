@@ -55,6 +55,9 @@ def test_diamond_runs_in_dependency_order(client: TestClient, ran):
     assert [t["key"] for t in body["tasks"]] == ["fetch", "left", "right", "join"]
     assert by_key["join"]["depends_on"] == sorted([by_key["left"]["id"], by_key["right"]["id"]])
     assert by_key["fetch"]["depends_on"] == []
+    # ids follow the dependency order too, so a parent's id is always smaller
+    ids = [t["id"] for t in body["tasks"]]
+    assert ids == sorted(ids)
     assert all(t["status"] == "completed" for t in body["tasks"])
     assert ran == ["fetch", "left", "right", "join"]
 
@@ -180,3 +183,25 @@ def test_a_failing_step_cancels_the_rest_of_its_branch(client: TestClient, monke
         "join": "cancelled",
         "after_right": "completed",
     }
+
+
+def test_service_rolls_back_so_a_later_commit_cannot_save_half_a_workflow(db_session):
+    """The API test above would pass even without the rollback, because the
+    request's session is closed afterwards. A caller that keeps using the
+    session must not be able to commit the tasks flushed before the error."""
+    from app.schemas.task import WorkflowTaskCreate
+    from app.services.task_service import DependencyError
+
+    failed = Task(name="failed", status=TaskStatus.FAILED)
+    db_session.add(failed)
+    db_session.commit()
+    specs = [
+        WorkflowTaskCreate(key="ok", name="ok"),
+        WorkflowTaskCreate(key="bad", name="bad", after=["ok"], depends_on=[failed.id]),
+    ]
+
+    with pytest.raises(DependencyError):
+        TaskService(db_session).create_workflow(specs)
+    db_session.commit()   # the caller carries on
+
+    assert db_session.query(Task).filter(Task.name == "ok").count() == 0

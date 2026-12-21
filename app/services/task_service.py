@@ -97,8 +97,10 @@ class TaskService:
         1. topological_order (Kahn's algorithm) over the keys: raises
            UnknownDependency for an unknown key and CycleError for a cycle,
            before anything is written.
-        2. Tasks are built in that order, so every parent object exists before
-           its children refer to it, and the ids come out in that order too.
+        2. Tasks are built and flushed (INSERTed) one by one in that order, so
+           every parent exists before its children refer to it, and the ids
+           follow the dependency order. (Adding them all at once lets
+           SQLAlchemy choose the INSERT order; the ids then need not.)
         3. One commit. Any error rolls back, so nothing is half-created.
 
         Returns [(key, task)] in topological order.
@@ -119,7 +121,8 @@ class TaskService:
                     task_type=spec.task_type,
                     dependencies=self._load_dependencies(spec.depends_on) + in_workflow,
                 )
-            self.db.add_all(created.values())
+                self.db.add(created[key])
+                self.db.flush()  # INSERT now: ids in topological order
             self.db.commit()
         except Exception:
             self.db.rollback()
