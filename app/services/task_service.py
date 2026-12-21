@@ -1,12 +1,16 @@
 """Task business logic and database operations."""
+import logging
 import uuid
 from typing import Iterable
 from datetime import datetime
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.models.task import Task, TaskStatus
+from app.dag.graph import descendants
+from app.models.task import Task, TaskStatus, task_dependencies
 from app.retry.policies import DEFAULT_TASK_TYPE, get_policy
+
+logger = logging.getLogger(__name__)
 
 
 class TaskNotFound(Exception):
@@ -234,13 +238,14 @@ class TaskService:
                 retry_count=Task.retry_count + 1,  # computed by the database
                 error_message=error,
             )
-        self._transition(
+        if self._transition(
             task_id,
             (TaskStatus.PROCESSING,),
             TaskStatus.FAILED,
             error_message=error,
             completed_at=datetime.utcnow(),
-        )
+        ):
+            self._cancel_descendants(task_id, "failed")
         return False
 
     def _run(self, task: Task, payload: dict) -> dict:
@@ -281,9 +286,50 @@ class TaskService:
                 f"Task {task_id} is already {task.status.value} and cannot be cancelled"
             )
 
+        self._cancel_descendants(task_id, "cancelled")
         task = self.get_task(task_id)
         self._revoke(task)
         return task
+
+    def _cancel_descendants(self, task_id: int, reason: str) -> int:
+        """Cancel every task that (directly or transitively) waits for `task_id`.
+
+        Called when `task_id` can never complete (failed, cancelled, deleted
+        unfinished): its descendants could otherwise wait forever. They are
+        cancelled, not failed, because they never ran; error_message says why.
+
+        Only PENDING descendants change (one compare-and-set UPDATE). They
+        cannot have been sent to a worker: a child is dispatched only after
+        all its parents completed, and `task_id` never did. Returns the count.
+        """
+        def children_of(ids: set) -> set:
+            rows = self.db.execute(
+                select(task_dependencies.c.task_id).where(
+                    task_dependencies.c.depends_on_id.in_(ids)
+                )
+            )
+            return {row[0] for row in rows}
+
+        downstream = descendants({task_id}, children_of)
+        if not downstream:
+            return 0
+        changed = (
+            self.db.query(Task)
+            .filter(Task.id.in_(downstream), Task.status == TaskStatus.PENDING)
+            .update(
+                {
+                    Task.status: TaskStatus.CANCELLED,
+                    Task.error_message: f"Cancelled: dependency task {task_id} {reason}",
+                    Task.completed_at: datetime.utcnow(),
+                },
+                synchronize_session=False,
+            )
+        )
+        self.db.commit()
+        self.db.expire_all()
+        if changed:
+            logger.info("Task %s %s: cancelled %d dependent task(s)", task_id, reason, changed)
+        return changed
 
     def _revoke(self, task: Task) -> None:
         """Ask workers not to start this task's queued message.
@@ -302,6 +348,10 @@ class TaskService:
         if task:
             if task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING):
                 self._revoke(task)
+                # Deleting removes the edges (ON DELETE CASCADE); without this
+                # the children would become runnable although this never ran.
+                self._cancel_descendants(task_id, "was deleted")
+                task = self.get_task(task_id)
             self.db.delete(task)
             self.db.commit()
             return True
