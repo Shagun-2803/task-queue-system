@@ -283,8 +283,7 @@ Or delete it on GitHub (*Branches → delete*) so there is only one main
 branch. If you'd rather make `main` the default, change it under *Settings →
 General → Default branch* after pushing it.
 
-**After merging**, the README's CI badge still points at the feature branch.
-Change `branch=feature/portfolio-extensions` to `branch=master` (or `main`) in
-the first lines of `README.md`.
+**Done:** the branch was fast-forwarded into `main`, and the README's CI
+badge now shows the status of `main` (`badge.svg?branch=main`).
 
 Never push to, or open a pull request against, `VivekChowdry/task-queue-system`.

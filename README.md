@@ -1,6 +1,6 @@
 # Task Queue System
 
-[![CI](https://github.com/Shagun-2803/task-queue-system/actions/workflows/ci.yml/badge.svg?branch=feature/portfolio-extensions)](https://github.com/Shagun-2803/task-queue-system/actions/workflows/ci.yml)
+[![CI](https://github.com/Shagun-2803/task-queue-system/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Shagun-2803/task-queue-system/actions/workflows/ci.yml)
 
 ## Based on VivekChowdry/task-queue-system
 
