@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.task import TaskStatus
 from app.schemas.task import TaskCreate, TaskResponse, TaskListResponse
-from app.services.task_service import TaskService
+from app.services.task_service import TaskService, TaskStateConflict
 
 router = APIRouter(prefix="/api/v1/tasks", tags=["tasks"])
 
@@ -70,8 +70,10 @@ def cancel_task(task_id: int, db: Session = Depends(get_db)) -> TaskResponse:
     if not task:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
     
-    cancelled_task = service.cancel_task(task_id)
-    return cancelled_task
+    try:
+        return service.cancel_task(task_id)
+    except TaskStateConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
 
 
 @router.delete("/{task_id}", status_code=204)

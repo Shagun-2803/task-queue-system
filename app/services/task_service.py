@@ -1,10 +1,15 @@
 """Task business logic and database operations."""
 import uuid
 from datetime import datetime
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.task import Task, TaskStatus
 from app.workers.celery_app import process_task
+
+
+class TaskStateConflict(Exception):
+    """The requested change is not allowed in the task's current status."""
 
 
 class TaskService:
@@ -80,22 +85,68 @@ class TaskService:
         
         return task
 
-    def execute_task(self, task_id: int, payload: dict) -> dict:
-        """Execute task logic (can be extended for different task types)."""
+    def _transition(self, task_id: int, allowed_from: tuple, to: TaskStatus, **fields) -> bool:
+        """Atomically move a task to `to`, but only if its status is in `allowed_from`.
+
+        This is a single conditional UPDATE (compare-and-set):
+            UPDATE tasks SET status=:to, ... WHERE id=:id AND status IN (:allowed_from)
+        The database applies it atomically, so if another process (the API
+        cancelling, or another worker) changed the status first, nothing is
+        written and this returns False. A read-then-write in Python could not
+        guarantee that.
+        """
+        changed = (
+            self.db.query(Task)
+            .filter(Task.id == task_id, Task.status.in_(allowed_from))
+            .update({Task.status: to, **fields}, synchronize_session=False)
+        )
+        self.db.commit()
+        self.db.expire_all()  # objects loaded earlier may now be stale
+        return changed == 1
+
+    def execute_task(self, task_id: int, payload: dict):
+        """Run a task in the worker. Returns the result, or None if skipped.
+
+        The worker owns PENDING -> PROCESSING -> COMPLETED/FAILED. Every step is
+        a compare-and-set, so a cancel by the user is never overwritten.
+        """
         task = self.get_task(task_id)
         if not task:
             raise ValueError(f"Task {task_id} not found")
 
-        # The worker owns the status from here: PENDING -> PROCESSING -> COMPLETED/FAILED.
-        self.update_task_status(task_id, TaskStatus.PROCESSING)
+        started = self._transition(
+            task_id,
+            (TaskStatus.PENDING,),
+            TaskStatus.PROCESSING,
+            # keep the first start time if this is a retry
+            started_at=func.coalesce(Task.started_at, datetime.utcnow()),
+        )
+        if not started:
+            return None  # cancelled (or otherwise no longer pending): do not run
+
+        task = self.get_task(task_id)
         try:
             result = self._run(task, payload)
-            self.update_task_status(task_id, TaskStatus.COMPLETED, result=result)
-            return result
         except Exception as e:
-            error_msg = f"Task execution failed: {str(e)}"
-            self.update_task_status(task_id, TaskStatus.FAILED, error=error_msg)
+            self._transition(
+                task_id,
+                (TaskStatus.PROCESSING,),
+                TaskStatus.FAILED,
+                error_message=f"Task execution failed: {e}",
+                completed_at=datetime.utcnow(),
+            )
             raise
+
+        # If the user cancelled while _run was working, this matches no row
+        # and the late result is discarded.
+        self._transition(
+            task_id,
+            (TaskStatus.PROCESSING,),
+            TaskStatus.COMPLETED,
+            result=result,
+            completed_at=datetime.utcnow(),
+        )
+        return result
 
     def _run(self, task: Task, payload: dict) -> dict:
         """Do the actual work for a task and return its result.
@@ -111,19 +162,44 @@ class TaskService:
         }
 
     def cancel_task(self, task_id: int) -> Task:
-        """Cancel a task."""
+        """Cancel a pending or running task.
+
+        - already cancelled: returned unchanged (idempotent)
+        - completed / failed: TaskStateConflict (the API answers 409)
+        A running task's code is not interrupted, but its result will be
+        discarded (see execute_task).
+        """
         task = self.get_task(task_id)
-        if task and task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING):
-            if task.celery_task_id:
-                from app.workers.celery_app import celery_app
-                celery_app.control.revoke(task.celery_task_id)
-            
-            task.status = TaskStatus.CANCELLED
-            task.completed_at = datetime.utcnow()
-            self.db.commit()
-            self.db.refresh(task)
-        
+        if task is None:
+            return None
+        if task.status == TaskStatus.CANCELLED:
+            return task
+
+        active = (TaskStatus.PENDING, TaskStatus.PROCESSING)
+        if not self._transition(task_id, active, TaskStatus.CANCELLED, completed_at=datetime.utcnow()):
+            # Not active any more: either it was already finished, or the
+            # worker finished it between our read and our update.
+            task = self.get_task(task_id)
+            if task.status == TaskStatus.CANCELLED:
+                return task
+            raise TaskStateConflict(
+                f"Task {task_id} is already {task.status.value} and cannot be cancelled"
+            )
+
+        task = self.get_task(task_id)
+        self._revoke(task)
         return task
+
+    def _revoke(self, task: Task) -> None:
+        """Ask workers not to start this task's queued message.
+
+        In eager mode nothing is ever queued, and contacting the broker would
+        only hang if Redis is not running, so it is skipped.
+        """
+        from app.workers.celery_app import celery_app
+
+        if task.celery_task_id and not celery_app.conf.task_always_eager:
+            celery_app.control.revoke(task.celery_task_id)
 
     def delete_task(self, task_id: int) -> bool:
         """Delete a task from database."""
