@@ -67,9 +67,16 @@ Create a new task.
   "payload": "object (optional)",
   "priority": "low | normal | high | critical (default: normal)",
   "task_type": "default | http_request | email | report (default: default)",
-  "max_retries": "integer (0-10, default: the task type's policy, e.g. 3 for default)"
+  "max_retries": "integer (0-10, default: the task type's policy, e.g. 3 for default)",
+  "depends_on": "list of existing task ids (optional, max 50)"
 }
 ```
+
+`depends_on`: the task stays `pending` (not sent to a worker) until every
+listed task is `completed`. Unknown ids, or a dependency that is already
+`failed` or `cancelled` (so this task could never run), return `422`.
+To create several new tasks that depend on each other, use
+`POST /api/v1/workflows`.
 
 `task_type` selects the retry policy: exponential backoff with full jitter
 and a cap. An unknown type returns `422` listing the valid types. See
@@ -88,6 +95,7 @@ and a cap. An unknown type returns `422` listing the valid types. See
   "error_message": null,
   "retry_count": 0,
   "max_retries": 3,
+  "depends_on": [],
   "created_at": "2024-01-15T10:00:00Z",
   "updated_at": "2024-01-15T10:00:00Z",
   "started_at": "2024-01-15T10:00:01Z",
@@ -189,6 +197,9 @@ curl http://localhost:8000/api/v1/tasks/1
 Cancel a pending or processing task. A processing task's code is not
 interrupted, but its result is discarded and the task stays `cancelled`.
 Cancelling an already cancelled task returns `200` with the task unchanged.
+Every pending task that depends on it, directly or indirectly, is cancelled
+too, with `error_message` "Cancelled: dependency task N cancelled". The same
+happens when a task fails with no retries left ("... N failed").
 
 **Parameter:**
 - `task_id` (integer): Task ID
@@ -219,7 +230,9 @@ curl -X POST http://localhost:8000/api/v1/tasks/1/cancel
 
 Delete a task from the system, in any status. If it is still queued, its
 Celery message is revoked; a worker that receives a message for a deleted
-task skips it without retrying.
+task skips it without retrying. Deleting an unfinished task cancels the
+tasks that depend on it ("... N was deleted"), so they do not run without
+it. Deleting a completed task does not affect them.
 
 **Parameter:**
 - `task_id` (integer): Task ID
@@ -233,6 +246,56 @@ task skips it without retrying.
 ```bash
 curl -X DELETE http://localhost:8000/api/v1/tasks/1
 ```
+
+---
+
+### Workflows
+
+#### POST /api/v1/workflows
+
+Create several tasks with dependencies between them in one request: all
+or nothing. Each task has the fields of `POST /api/v1/tasks`, plus:
+
+- `key` (required): a name for the task inside this request only,
+  `[A-Za-z0-9_.-]`, 1-50 characters, unique in the workflow
+- `after`: keys of tasks in this workflow that must complete first
+
+**Request Body:**
+```json
+{
+  "tasks": [
+    {"key": "report", "name": "build report", "after": ["sales", "stock"]},
+    {"key": "sales",  "name": "load sales",   "after": ["fetch"]},
+    {"key": "stock",  "name": "load stock",   "after": ["fetch"]},
+    {"key": "fetch",  "name": "fetch data"}
+  ]
+}
+```
+
+**Response:** `201 Created`. The tasks come parents first (a topological
+order), each with its `key`, and the ids follow that order:
+```json
+{
+  "tasks": [
+    {"key": "fetch",  "id": 16, "depends_on": [],       "status": "pending", ...},
+    {"key": "sales",  "id": 17, "depends_on": [16],     "status": "pending", ...},
+    {"key": "stock",  "id": 18, "depends_on": [16],     "status": "pending", ...},
+    {"key": "report", "id": 19, "depends_on": [17, 18], "status": "pending", ...}
+  ]
+}
+```
+(In eager mode they have already run, so they are `completed`.)
+
+**Error Responses (nothing is created):**
+- `422` with `detail.cycle` if the dependencies form a cycle:
+  ```json
+  {"detail": {"message": "dependency cycle: 'a' -> 'c' -> 'b' -> 'a' (each depends on the next)",
+              "cycle": ["a", "c", "b", "a"]}}
+  ```
+- `422` for an unknown key in `after`, a duplicate key, an invalid
+  `depends_on`, or 0 or more than 100 tasks
+
+See [docs/task-dependencies.md](docs/task-dependencies.md).
 
 ---
 

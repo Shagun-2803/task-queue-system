@@ -48,6 +48,14 @@ changed or added in this fork.
   had no effect. A simulation (`scripts/starvation_demo.py`) shows
   starvation without aging and none with it. See
   [docs/priority-scheduling.md](docs/priority-scheduling.md).
+- **Task dependencies (a DAG) written from scratch:** Kahn's algorithm with
+  cycle detection that reports the actual cycle, plus a level-by-level
+  descendant search. `depends_on` makes a task wait for its parents, and
+  `POST /api/v1/workflows` creates dependent tasks together, rejecting
+  cycles. When a task fails or is cancelled, everything downstream of it is
+  cancelled, including when an unfinished task is deleted (otherwise the
+  edge table's `ON DELETE CASCADE` would quietly free its children). See
+  [docs/task-dependencies.md](docs/task-dependencies.md).
 - **Documentation:** [docs/running-locally.md](docs/running-locally.md)
   (Windows, no Docker, and what eager mode does not show).
 
@@ -67,9 +75,10 @@ A distributed task queue and job scheduler microservice built with Python, FastA
 - **REST API**: Complete API for task management and monitoring
 - **Health Checks**: Built-in health monitoring for database and Redis
 - **Retry Logic**: Automatic task retries with exponential backoff (up to each task's `max_retries`; exponential backoff with full jitter and a cap, per task type)
+- **Task Dependencies**: Tasks can wait for other tasks (`depends_on`); workflows of dependent tasks are created in one request, with cycle detection
 - **Priority Scheduling**: A dispatcher sends tasks to Celery in priority order, with aging (so low priority cannot starve) and a per-task-type token-bucket rate limit
 - **Docker Support**: Docker and Docker Compose (development setup)
-- **Tests**: 230 unit and integration tests with pytest that run without Redis or PostgreSQL
+- **Tests**: 293 unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 
