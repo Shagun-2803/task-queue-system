@@ -1,6 +1,39 @@
 # Task Queue System
 
-A production-grade distributed task queue and job scheduler microservice built with Python, FastAPI, Celery, PostgreSQL, and Redis.
+## Based on VivekChowdry/task-queue-system
+
+This repository is a fork of
+[VivekChowdry/task-queue-system](https://github.com/VivekChowdry/task-queue-system),
+used under its MIT license (see [LICENSE](LICENSE), which is unchanged).
+The original design, API and code are theirs; the list below is what I
+changed or added in this fork.
+
+### What I added
+
+- **Tests run without Redis or PostgreSQL:** they use SQLite and Celery eager
+  mode, configured in `tests/conftest.py`. Before, every test that created a
+  task failed after about 110 s trying to reach Redis.
+- **Fixed a lost-update bug:** the API overwrote the worker's final status
+  (`completed`/`failed`) with `processing`. As part of the fix, `started_at`
+  is now set, where before it was always null. See
+  [docs/task-lifecycle.md](docs/task-lifecycle.md).
+- **Alembic migrations** replace the manual `create_all` step, with a test
+  that fails if the models and migrations drift apart.
+- **Deployment config fixes:** the Compose services were missing
+  `CELERY_RESULT_BACKEND`; Python 3.12 in the Dockerfile; a complete
+  `.env.example`.
+- **No passwords in logs:** the database password is no longer written to
+  the startup log.
+- **Documentation:** [docs/running-locally.md](docs/running-locally.md)
+  (Windows, no Docker, and what eager mode does not show).
+
+**AI assistance:** I made these changes with the help of an AI coding
+assistant (Claude Code). Each change is a small commit with tests, and the
+reasoning is written up in `docs/`.
+
+---
+
+A distributed task queue and job scheduler microservice built with Python, FastAPI, Celery, PostgreSQL, and Redis.
 
 ## Features
 
@@ -9,10 +42,10 @@ A production-grade distributed task queue and job scheduler microservice built w
 - **Message Queue**: Redis-backed Celery for reliable task distribution
 - **REST API**: Complete API for task management and monitoring
 - **Health Checks**: Built-in health monitoring for database and Redis
-- **Retry Logic**: Automatic task retries with exponential backoff
-- **Priority Levels**: Support for multiple task priority levels
-- **Docker Support**: Docker and Docker Compose for easy deployment
-- **Comprehensive Tests**: Unit and integration tests with pytest
+- **Retry Logic**: Automatic task retries with exponential backoff (currently fixed at 3 retries with 1, 2 and 4 s delays; the per-task `max_retries` is not honoured yet)
+- **Priority Levels**: Priority is stored and returned for each task (it does not affect scheduling yet)
+- **Docker Support**: Docker and Docker Compose (development setup)
+- **Tests**: Unit and integration tests with pytest that run without Redis or PostgreSQL
 
 ## Tech Stack
 
@@ -56,10 +89,9 @@ task-queue-system/
 
 ### Prerequisites
 
-- Docker & Docker Compose (recommended)
-- Python 3.11+
-- PostgreSQL
-- Redis
+- Python 3.12
+- For the full system: PostgreSQL and Redis, or Docker & Docker Compose
+- For tests and a local demo: nothing else (SQLite + Celery eager mode)
 
 ### Using Docker Compose
 
@@ -67,11 +99,8 @@ task-queue-system/
 # Copy environment configuration
 cp .env.example .env
 
-# Start all services
+# Start all services (the api service runs `alembic upgrade head` first)
 docker-compose up -d
-
-# Create database tables
-docker-compose exec api python -c "from app.core.database import Base, engine; Base.metadata.create_all(bind=engine)"
 
 # Access API
 curl http://localhost:8000/health
@@ -80,9 +109,9 @@ curl http://localhost:8000/health
 ### Local Development
 
 ```bash
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+# Create virtual environment (Python 3.12)
+python3.12 -m venv .venv
+source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 
 # Install dependencies
 pip install -r requirements.txt
@@ -90,15 +119,20 @@ pip install -r requirements.txt
 # Set up environment
 cp .env.example .env
 
-# Create database tables
-python -c "from app.core.database import Base, engine; Base.metadata.create_all(bind=engine)"
+# Create the database schema
+alembic upgrade head
 
 # Start API server
 uvicorn app.main:app --reload
 
-# In another terminal, start Celery worker
+# In another terminal, start Celery worker (add --pool=solo on Windows)
 celery -A app.workers.celery_app worker --loglevel=info
 ```
+
+No Redis, PostgreSQL or Docker? Set `DATABASE_URL=sqlite:///./taskqueue.db`
+and `CELERY_TASK_ALWAYS_EAGER=true` in `.env` to run tasks inside the API
+process. See [docs/running-locally.md](docs/running-locally.md) for
+step-by-step Windows instructions and what that mode does not show.
 
 ## API Endpoints
 
@@ -165,7 +199,7 @@ Edit `.env` file to customize:
 
 ## Architecture
 
-See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed architecture documentation.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for detailed architecture documentation.
 
 ## Contributing
 
