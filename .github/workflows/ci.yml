@@ -96,3 +96,14 @@ jobs:
             echo "=== $f"; tail -n 60 "$f"
             { echo "### $f"; echo '```'; tail -n 60 "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           done
+      - name: On failure, log tails as annotations (visible without signing in)
+        if: failure()
+        run: |
+          python - <<'PY'
+          import os
+          for name in ["migrations.log", "smoke.log", "api.log", "dispatcher.log", "worker.log"]:
+              if os.path.exists(name):
+                  lines = open(name, errors="replace").read().splitlines()[-25:]
+                  text = "\n".join(lines).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                  print(f"::warning title={name}::{text}")
+          PY
