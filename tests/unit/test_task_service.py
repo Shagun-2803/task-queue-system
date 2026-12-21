@@ -21,7 +21,8 @@ def test_create_task(db_session: Session):
     
     assert task.id is not None
     assert task.name == "Test Task"
-    assert task.status == TaskStatus.PROCESSING
+    # Eager mode: the worker has already run by the time create_task returns.
+    assert task.status == TaskStatus.COMPLETED
     assert task.priority == TaskPriority.HIGH
 
 
@@ -88,17 +89,14 @@ def test_update_task_status(db_session: Session):
 
 
 def test_cancel_task(db_session: Session):
-    """Test cancelling a task."""
+    """Test cancelling a task that is still waiting for a worker."""
     service = TaskService(db_session)
-    
-    task = service.create_task(
-        name="Test Task",
-        description=None,
-        payload=None,
-        priority=TaskPriority.NORMAL,
-        max_retries=3,
-    )
-    
+
+    # Insert a queued task directly (no worker runs), so there is something to cancel.
+    task = Task(name="Queued Task", status=TaskStatus.PENDING)
+    db_session.add(task)
+    db_session.commit()
+
     cancelled = service.cancel_task(task.id)
     
     assert cancelled.status == TaskStatus.CANCELLED

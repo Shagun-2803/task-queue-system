@@ -1,6 +1,8 @@
 """Integration tests for task API endpoints."""
 from fastapi.testclient import TestClient
 
+from app.models.task import Task, TaskStatus
+
 
 def test_root(client: TestClient):
     """Test root endpoint."""
@@ -22,7 +24,8 @@ def test_create_task(client: TestClient):
     
     assert response.status_code == 201
     assert response.json()["name"] == "Test Task"
-    assert response.json()["status"] == "processing"
+    # Eager mode: the task has already run by the time the API responds.
+    assert response.json()["status"] == "completed"
 
 
 def test_get_task(client: TestClient):
@@ -63,16 +66,13 @@ def test_list_tasks(client: TestClient):
     assert len(response.json()["items"]) == 3
 
 
-def test_cancel_task(client: TestClient):
-    """Test cancelling a task."""
-    # Create a task
-    payload = {
-        "name": "Test Task",
-        "priority": "normal",
-    }
-    
-    create_response = client.post("/api/v1/tasks", json=payload)
-    task_id = create_response.json()["id"]
+def test_cancel_task(client: TestClient, db_session):
+    """Test cancelling a task that is still waiting for a worker."""
+    # Insert a queued task directly: through the API it would already be done.
+    task = Task(name="Queued Task", status=TaskStatus.PENDING)
+    db_session.add(task)
+    db_session.commit()
+    task_id = task.id
     
     # Cancel the task
     response = client.post(f"/api/v1/tasks/{task_id}/cancel")
