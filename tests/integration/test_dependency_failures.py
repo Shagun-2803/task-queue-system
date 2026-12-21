@@ -184,3 +184,62 @@ def test_deleting_a_completed_parent_does_not_affect_children(client: TestClient
     client.delete(f"{TASKS}/{a.id}")
 
     assert _status(db_session, b) == TaskStatus.PENDING
+
+
+# --- the dispatcher's sweep: repairs children that missed the cascade -------------
+#
+# Two ways a pending child can end up below a failed/cancelled parent without
+# being cancelled: (1) a race - the API validated the parent while it was still
+# pending, the parent failed and cascaded, then the API committed the child;
+# (2) a crash between marking the parent failed and cancelling its descendants.
+# Both leave exactly this state, built directly here.
+
+@pytest.mark.parametrize("parent_status,reason", [
+    (TaskStatus.FAILED, "failed"),
+    (TaskStatus.CANCELLED, "cancelled"),
+])
+def test_tick_cancels_children_that_missed_the_cascade(db_session, parent_status, reason):
+    sent = []
+    parent = _row(db_session, "parent", status=parent_status)
+    child = _row(db_session, "late-child", parents=[parent])
+    grandchild = _row(db_session, "grandchild", parents=[child])
+
+    result = Dispatcher(send=lambda t: sent.append(t.name)).tick()
+
+    assert sent == []
+    assert _status(db_session, child) == TaskStatus.CANCELLED
+    assert _status(db_session, grandchild) == TaskStatus.CANCELLED
+    assert f"dependency task {parent.id} {reason}" in _error(db_session, child)
+    assert sorted(result.cancelled) == sorted([child.id, grandchild.id])
+
+
+def test_sweep_runs_even_when_no_worker_slot_is_free(db_session):
+    _sent(db_session, "busy")                       # fills the only slot
+    parent = _row(db_session, "parent", status=TaskStatus.FAILED)
+    child = _row(db_session, "late-child", parents=[parent])
+
+    result = Dispatcher(send=lambda t: None, max_in_flight=1).tick()
+
+    assert result.free_slots == 0
+    assert _status(db_session, child) == TaskStatus.CANCELLED
+
+
+def test_sweep_leaves_healthy_waiting_children_alone(db_session):
+    running = _sent(db_session, "running")
+    waiting = _row(db_session, "waiting", parents=[running])
+    done = _row(db_session, "done", status=TaskStatus.COMPLETED)
+    ready = _row(db_session, "ready", parents=[done])
+
+    result = Dispatcher(send=lambda t: None).tick()
+
+    assert result.cancelled == []
+    assert _status(db_session, waiting) == TaskStatus.PENDING
+    assert ready.id in result.dispatched
+
+
+def test_sweep_does_nothing_when_all_children_are_already_cancelled(db_session):
+    parent = _row(db_session, "parent", status=TaskStatus.FAILED)
+    _row(db_session, "child", parents=[parent], status=TaskStatus.CANCELLED,
+         error_message="Cancelled: dependency task 1 failed")
+
+    assert Dispatcher(send=lambda t: None).tick().cancelled == []

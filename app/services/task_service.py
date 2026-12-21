@@ -3,8 +3,8 @@ import logging
 import uuid
 from typing import Iterable
 from datetime import datetime
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session, aliased, selectinload
 
 from app.dag.graph import descendants, topological_order
 from app.models.task import Task, TaskStatus, task_dependencies
@@ -349,7 +349,7 @@ class TaskService:
         self._revoke(task)
         return task
 
-    def _cancel_descendants(self, task_id: int, reason: str) -> int:
+    def _cancel_descendants(self, task_id: int, reason: str) -> list[int]:
         """Cancel every task that (directly or transitively) waits for `task_id`.
 
         Called when `task_id` can never complete (failed, cancelled, deleted
@@ -358,7 +358,8 @@ class TaskService:
 
         Only PENDING descendants change (one compare-and-set UPDATE). They
         cannot have been sent to a worker: a child is dispatched only after
-        all its parents completed, and `task_id` never did. Returns the count.
+        all its parents completed, and `task_id` never did. Returns the ids
+        actually changed (UPDATE ... RETURNING: SQLite >= 3.35, PostgreSQL).
         """
         def children_of(ids: set) -> set:
             rows = self.db.execute(
@@ -370,24 +371,53 @@ class TaskService:
 
         downstream = descendants({task_id}, children_of)
         if not downstream:
-            return 0
-        changed = (
-            self.db.query(Task)
-            .filter(Task.id.in_(downstream), Task.status == TaskStatus.PENDING)
-            .update(
-                {
-                    Task.status: TaskStatus.CANCELLED,
-                    Task.error_message: f"Cancelled: dependency task {task_id} {reason}",
-                    Task.completed_at: datetime.utcnow(),
-                },
-                synchronize_session=False,
+            return []
+        changed = self.db.execute(
+            update(Task)
+            .where(Task.id.in_(downstream), Task.status == TaskStatus.PENDING)
+            .values(
+                status=TaskStatus.CANCELLED,
+                error_message=f"Cancelled: dependency task {task_id} {reason}",
+                completed_at=datetime.utcnow(),
             )
-        )
+            .returning(Task.id)
+            .execution_options(synchronize_session=False)
+        ).scalars().all()
         self.db.commit()
         self.db.expire_all()
         if changed:
-            logger.info("Task %s %s: cancelled %d dependent task(s)", task_id, reason, changed)
-        return changed
+            logger.info("Task %s %s: cancelled dependent task(s) %s", task_id, reason, sorted(changed))
+        return sorted(changed)
+
+    def cancel_orphaned_tasks(self) -> list[int]:
+        """Repair: cancel PENDING tasks below a failed or cancelled parent.
+
+        Normally _cancel_descendants does this when the parent fails. Two
+        things can make a child miss it:
+          - a race: the API checks the parent (still pending), the parent
+            fails and cascades, then the API commits the new child;
+          - a crash between marking the parent failed and the cascade.
+        Run regularly (the dispatcher does, every tick), this makes both
+        self-healing. The query is cheap when there is nothing to repair.
+        """
+        child, parent = aliased(Task), aliased(Task)
+        dead_parents = self.db.execute(
+            select(parent.id, parent.status)
+            .distinct()
+            .join(task_dependencies, task_dependencies.c.depends_on_id == parent.id)
+            .join(child, child.id == task_dependencies.c.task_id)
+            .where(
+                child.status == TaskStatus.PENDING,
+                parent.status.in_((TaskStatus.FAILED, TaskStatus.CANCELLED)),
+            )
+            .order_by(parent.id)
+        ).all()
+        cancelled = []
+        for parent_id, status in dead_parents:
+            cancelled += self._cancel_descendants(parent_id, status.value)
+        if cancelled:
+            logger.warning("Repaired %d task(s) that missed a dependency cascade", len(cancelled))
+        return sorted(cancelled)
 
     def _revoke(self, task: Task) -> None:
         """Ask workers not to start this task's queued message.

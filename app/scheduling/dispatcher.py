@@ -40,6 +40,7 @@ from sqlalchemy.orm import aliased
 from app.core.config import settings
 from app.core.database import SessionLocal
 from app.models.task import Task, TaskStatus, task_dependencies
+from app.services.task_service import TaskService
 from app.scheduling.priority_queue import PRIORITY_LEVELS, AgingPriorityQueue
 from app.scheduling.rate_limits import RateLimiter
 
@@ -51,6 +52,7 @@ class TickResult:
     free_slots: int
     dispatched: list[int] = field(default_factory=list)
     rate_limited: list[int] = field(default_factory=list)
+    cancelled: list[int] = field(default_factory=list)  # by the orphan sweep
 
 
 def _send_to_celery(task: Task) -> None:
@@ -99,8 +101,12 @@ class Dispatcher:
     def tick(self) -> TickResult:
         db = self.session_factory()
         try:
+            # Repair first, even when no slot is free: tasks whose parent
+            # failed or was cancelled but which missed the cascade.
+            cancelled = TaskService(db).cancel_orphaned_tasks()
+
             free = max(0, self.max_in_flight - self._in_flight(db))
-            result = TickResult(free_slots=free)
+            result = TickResult(free_slots=free, cancelled=cancelled)
             if free == 0:
                 return result
 
